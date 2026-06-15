@@ -1,0 +1,78 @@
+# rover_ball_tracker parameter file
+# Load with: ros2 launch rover_ball_tracker ball_tracker.launch.py
+# or:        ros2 run rover_ball_tracker ball_detector --ros-args --params-file config/params.yaml
+
+ball_detector:
+  ros__parameters:
+
+    # ── Camera topics (RealSense ROS2 defaults) ──────────────────────────
+    image_topic:       "/camera/color/image_raw"
+    depth_topic:       "/camera/aligned_depth_to_color/image_raw"
+    camera_info_topic: "/camera/color/camera_info"
+
+    # ── Ball colour (OpenCV HSV: H 0-180, S 0-255, V 0-255) ─────────────
+    # Primary range — white ball
+    hsv_lower_1: [0, 0, 180]
+    hsv_upper_1: [180, 40, 255]
+
+    # Secondary range — orange training ball (disabled by default)
+    hsv_lower_2: [8, 120, 100]
+    hsv_upper_2: [25, 255, 255]
+    use_second_range: false
+
+    # ── Detection thresholds ─────────────────────────────────────────────
+    min_ball_radius_px: 15       # ignore detections smaller than this
+    max_ball_radius_px: 200      # ignore detections larger than this
+    min_circularity:    0.65     # 4π·area/perimeter² filter (1.0 = perfect circle)
+    min_depth_m:        0.3      # discard depth readings closer than this
+    max_depth_m:        8.0      # discard depth readings farther than this
+
+    # ── Debug ────────────────────────────────────────────────────────────
+    publish_debug_image: true    # annotated image on /ball_tracker/debug_image
+
+
+rover_controller:
+  ros__parameters:
+
+    # ── Activation via MAVLink mode message ──────────────────────────────
+    # The RC switch sends a signal to the ArduRover autopilot.
+    # The autopilot responds by changing its flight mode and broadcasting a
+    # MAVLink HEARTBEAT which MAVROS republishes on /mavros/state.
+    # This node activates when the reported mode matches activation_mode AND
+    # the rover is armed.  Configure the RC switch in Mission Planner to
+    # toggle the vehicle between GUIDED (activate) and HOLD (deactivate).
+    activation_mode: "GUIDED"
+
+    # ── Scan (rotation) phase ────────────────────────────────────────────
+    scan_angular_speed: 0.30     # rad/s — slow enough for detection to catch up
+    scan_timeout_s:     15.0     # seconds before giving up and starting geofence search
+
+    # ── Approach phase ───────────────────────────────────────────────────
+    approach_speed:       0.40   # m/s forward speed toward ball
+    approach_kp_yaw:      0.80   # proportional gain: bearing error → yaw rate
+    arrived_distance_m:   0.60   # declare success when horizontal distance < this
+    ball_lost_timeout_s:  2.0    # re-enter scan if ball invisible for this many seconds
+
+    # ── Geofence search ──────────────────────────────────────────────────
+    # At startup the node reads FENCE_ENABLE / FENCE_TYPE / FENCE_RADIUS from
+    # the ArduRover flight controller via /mavros/param/get.
+    # For a circle fence (FENCE_TYPE bit 1 set) the radius becomes the ±N/S/E/W
+    # bounds below automatically.
+    # These values are ONLY used as a fallback when:
+    #   - the param service is unavailable
+    #   - FENCE_ENABLE = 0
+    #   - the fence type is not a circle (polygon fences require extra handling)
+    # Rectangle defined as local ENU offsets (metres) from the arming position.
+    # x = East, y = North.
+    geofence_north_m:          10.0
+    geofence_east_m:           10.0
+    geofence_south_m:         -10.0
+    geofence_west_m:          -10.0
+    geofence_lane_spacing_m:   2.0   # distance between parallel search lanes
+    geofence_waypoint_speed:   0.50  # m/s during lawnmower search
+    geofence_wp_accept_radius_m: 1.0 # waypoint reached when within this radius
+
+    # ── Safety caps ──────────────────────────────────────────────────────
+    max_linear_speed:  0.80      # m/s — hard limit applied to every command
+    max_angular_speed: 0.80      # rad/s — hard limit applied to every command
+    cmd_vel_rate_hz:   10.0      # MAVROS requires >2 Hz to avoid setpoint timeout

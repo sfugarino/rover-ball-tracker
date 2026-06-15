@@ -1,0 +1,14 @@
+# rover_ball_tracker — Python dependencies
+# Install via:  bash setup_env.sh
+# or manually:  pip install -r requirements.txt
+
+# Computer vision
+numpy>=1.21.0
+opencv-python-headless>=4.8.0   # headless: no GUI deps, safe for embedded/server use
+
+# RealSense is accessed via the ROS2 wrapper (realsense2_camera).
+# Install it with apt — see setup_env.sh step [2].
+# pyrealsense2 is NOT listed here; the ROS wrapper bundles it internally.
+
+# Transforms / geometry helpers used in testing / offline scripts
+transforms3d>=0.4.1

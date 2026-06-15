@@ -1,0 +1,208 @@
+# Rover Ball Tracker
+
+Autonomous ROS2 application that locates and approaches a soccer ball using an Intel RealSense depth camera and an ArduRover flight controller via MAVROS.
+
+## Overview
+
+The rover performs a slow rotation scan to search for the ball. If detected, it navigates toward it using real-time depth data. If the ball is not found after a full rotation, the rover executes a lawnmower search pattern within a geofenced rectangular area. The routine is gated by an RC switch that changes the ArduRover flight mode, which is relayed to this application as a MAVLink message via MAVROS.
+
+## Hardware Requirements
+
+| Component | Details |
+|---|---|
+| Companion computer | Any Linux SBC running ROS2 (e.g. Raspberry Pi 5, Jetson Orin) |
+| Camera | Intel RealSense D4xx series (D435i recommended) |
+| Flight controller | ArduRover (any board supported by ArduPilot) |
+| RC transmitter | Any MAVLink-compatible RC system with a spare 2-position switch |
+
+## Software Requirements
+
+- Ubuntu 22.04 (ROS2 Humble) or Ubuntu 24.04 (ROS2 Jazzy)
+- [MAVROS](https://github.com/mavlink/mavros) (`ros-<distro>-mavros`)
+- [Intel RealSense ROS2 wrapper](https://github.com/IntelRealSense/realsense-ros) (installed by `setup_env.sh`)
+
+## Repository Structure
+
+```
+rover_ball_tracker/
+├── package.xml
+├── setup.py / setup.cfg
+├── requirements.txt                  Pure-Python pip dependencies
+├── setup_env.sh                      One-shot environment installer
+├── config/
+│   └── params.yaml                   All tunable parameters
+├── launch/
+│   └── ball_tracker.launch.py
+└── rover_ball_tracker/
+    ├── ball_detector_node.py         RealSense → ball 3D position
+    └── rover_controller_node.py      State machine + MAVROS interface
+```
+
+## Installation
+
+### 1. Install MAVROS
+
+```bash
+sudo apt install ros-<distro>-mavros ros-<distro>-mavros-extras
+sudo /opt/ros/<distro>/lib/mavros/install_geographiclib_datasets.sh
+```
+
+### 2. Run the environment setup script
+
+This installs the RealSense ROS2 wrapper via apt, sets up udev rules, creates a Python virtual environment, and installs pip dependencies.
+
+```bash
+cd ~/path/to/Rover2
+bash setup_env.sh humble    # or: iron, jazzy
+```
+
+### 3. Build the package
+
+```bash
+source /opt/ros/humble/setup.bash
+source .venv/bin/activate
+
+mkdir -p ~/ros2_ws/src
+ln -s ~/path/to/Rover2 ~/ros2_ws/src/rover_ball_tracker
+cd ~/ros2_ws
+colcon build --packages-select rover_ball_tracker
+source install/setup.bash
+```
+
+## ArduRover Configuration
+
+### RC switch → flight mode
+
+In **Mission Planner** → Config → Extended Tuning, assign your spare RC switch channel to toggle between:
+
+| Switch position | ArduRover mode | App behaviour |
+|---|---|---|
+| Low | HOLD | Deactivated — rover stops |
+| High | GUIDED | Activated — ball tracking runs |
+
+The app never arms the rover or changes modes autonomously. The operator is always in control.
+
+### Geofence
+
+Set up a **circle fence** in Mission Planner (Config → GeoFence). The app reads `FENCE_ENABLE`, `FENCE_TYPE`, and `FENCE_RADIUS` from the flight controller at startup via MAVROS and uses the radius as the search boundary. If no fence is configured on the FC, the fallback bounds in `config/params.yaml` are used.
+
+## Running
+
+Open three terminals:
+
+**Terminal 1 — MAVROS**
+```bash
+source /opt/ros/humble/setup.bash
+ros2 launch mavros apm.launch fcu_url:=/dev/ttyUSB0:921600
+```
+
+**Terminal 2 — RealSense camera**
+```bash
+source /opt/ros/humble/setup.bash
+ros2 launch realsense2_camera rs_launch.py \
+  align_depth.enable:=true \
+  pointcloud.enable:=true
+```
+
+**Terminal 3 — Ball tracker**
+```bash
+source /opt/ros/humble/setup.bash
+source .venv/bin/activate
+source ~/ros2_ws/install/setup.bash
+ros2 launch rover_ball_tracker ball_tracker.launch.py
+```
+
+To use a custom parameter file:
+```bash
+ros2 launch rover_ball_tracker ball_tracker.launch.py \
+  params_file:=/path/to/my_params.yaml
+```
+
+## ROS2 Interface
+
+### Topics
+
+| Topic | Type | Direction | Description |
+|---|---|---|---|
+| `/camera/color/image_raw` | `sensor_msgs/Image` | In | RealSense RGB stream |
+| `/camera/aligned_depth_to_color/image_raw` | `sensor_msgs/Image` | In | Aligned depth stream |
+| `/camera/color/camera_info` | `sensor_msgs/CameraInfo` | In | Camera intrinsics |
+| `/mavros/state` | `mavros_msgs/State` | In | ArduRover mode + armed status |
+| `/mavros/local_position/pose` | `geometry_msgs/PoseStamped` | In | Rover position + heading (ENU) |
+| `/mavros/setpoint_velocity/cmd_vel` | `geometry_msgs/TwistStamped` | Out | Velocity commands (10 Hz) |
+| `/ball_tracker/ball_detected` | `std_msgs/Bool` | Internal | Detection flag |
+| `/ball_tracker/ball_position` | `geometry_msgs/PointStamped` | Internal | Ball 3D position (camera frame) |
+| `/ball_tracker/controller_state` | `std_msgs/String` | Out | Current state machine state |
+| `/ball_tracker/debug_image` | `sensor_msgs/Image` | Out | Annotated camera feed |
+
+### Services used
+
+| Service | Type | Purpose |
+|---|---|---|
+| `/mavros/param/get` | `mavros_msgs/ParamGet` | Fetch geofence from FC at startup |
+
+## State Machine
+
+```
+         RC switch HIGH (GUIDED + armed)
+                  │
+         ┌────────▼────────┐
+         │      IDLE       │◄──────────────────────────────┐
+         │  fetch geofence │                               │
+         └────────┬────────┘                               │
+                  │ fence ready                            │
+         ┌────────▼────────┐  timeout                      │
+         │    SCANNING     ├──────────────────────────┐    │
+         │  slow rotation  │                          │    │
+         └────────┬────────┘                          │    │
+                  │ ball detected          ┌───────────▼────┴───┐
+         ┌────────▼────────┐               │  GEOFENCE_SEARCH   │
+         │   APPROACHING   │◄──────────────┤  lawnmower path    │
+         │  P-control yaw  │  ball found   └────────────────────┘
+         └────────┬────────┘
+                  │ distance < threshold
+         ┌────────▼────────┐
+         │    ARRIVED      │
+         │    stopped      │
+         └─────────────────┘
+
+  Any state: RC switch LOW (mode ≠ GUIDED or disarmed) → IDLE + stop
+```
+
+## Ball Detection Tuning
+
+Detection uses HSV colour thresholding. Adjust ranges in `config/params.yaml`:
+
+```yaml
+# White ball (default)
+hsv_lower_1: [0, 0, 180]
+hsv_upper_1: [180, 40, 255]
+
+# Orange training ball (enable with use_second_range: true)
+hsv_lower_2: [8, 120, 100]
+hsv_upper_2: [25, 255, 255]
+use_second_range: false
+```
+
+View the annotated detection feed to verify thresholds:
+```bash
+ros2 run rqt_image_view rqt_image_view /ball_tracker/debug_image
+```
+
+## Key Parameters
+
+| Parameter | Default | Description |
+|---|---|---|
+| `activation_mode` | `GUIDED` | ArduRover mode that activates tracking |
+| `scan_angular_speed` | `0.30 rad/s` | Rotation speed during scan phase |
+| `scan_timeout_s` | `15.0 s` | Time before falling back to geofence search |
+| `approach_speed` | `0.40 m/s` | Forward speed toward ball |
+| `approach_kp_yaw` | `0.80` | Bearing-to-yaw-rate proportional gain |
+| `arrived_distance_m` | `0.60 m` | Distance at which rover stops |
+| `ball_lost_timeout_s` | `2.0 s` | Re-scan if ball not seen for this long |
+| `geofence_north/south/east/west_m` | `±10.0 m` | Fallback geofence bounds |
+| `geofence_lane_spacing_m` | `2.0 m` | Lane width for lawnmower search |
+| `max_linear_speed` | `0.80 m/s` | Hard cap on all forward commands |
+| `max_angular_speed` | `0.80 rad/s` | Hard cap on all yaw-rate commands |
+
+Full parameter reference: [`config/params.yaml`](config/params.yaml)
