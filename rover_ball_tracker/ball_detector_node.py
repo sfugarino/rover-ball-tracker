@@ -23,8 +23,8 @@ from std_msgs.msg import Bool
 
 class BallDetectorNode(Node):
 
-    def __init__(self):
-        super().__init__('ball_detector')
+    def __init__(self, node_name: str = 'ball_detector'):
+        super().__init__(node_name)
 
         # --- Parameters ---
         self.declare_parameter('image_topic', '/camera/color/image_raw')

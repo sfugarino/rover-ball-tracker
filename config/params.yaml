@@ -30,6 +30,15 @@ ball_detector:
     # ── Debug ────────────────────────────────────────────────────────────
     publish_debug_image: true    # annotated image on /ball_tracker/debug_image
 
+    # ── Model detector (only used by `detector:=model`; see rover_ball_tracker/ml/README.md)
+    model_path:           ""        # path to YOLO .onnx file (required for the model detector)
+    model_format:         "yolov8"  # "yolov8" or "yolov5"
+    model_input_size:     640
+    ball_class_id:        32        # COCO "sports ball"; -1 = any class
+    model_conf_threshold: 0.40
+    model_nms_threshold:  0.45
+    model_use_cuda:       false
+
     # ── RGB / depth pairing & depth sampling ─────────────────────────────
     max_depth_sync_s:         0.1   # reject depth frames further than this from the RGB stamp
     min_valid_depth_fraction: 0.2   # share of the ball patch that must hold valid depth
