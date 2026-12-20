@@ -31,26 +31,42 @@ Rover2/
 ├── package.xml                          ROS2 package manifest (ament_python)
 ├── setup.py / setup.cfg                 Python package install config
 ├── resource/rover_ball_tracker          ament_index marker
-├── requirements.txt                     Pure-Python pip dependencies
+├── requirements.txt                     Pure-Python pip dependencies (tensorflow optional)
 ├── setup_env.sh                         Venv + RealSense ROS2 wrapper installer
+├── assets/logo.svg, logo.png            Project logo (shown in README)
 ├── config/params.yaml                   All tunable parameters
-├── launch/ball_tracker.launch.py        Launches both nodes
+├── launch/ball_tracker.launch.py        Launches a detector + controller (detector:=hsv|model|tf)
+├── tests/                               pytest unit tests (ROS stubbed in conftest.py; no ROS needed)
 └── rover_ball_tracker/
-    ├── ball_detector_node.py            Camera → ball 3D position publisher
-    └── rover_controller_node.py         State machine + MAVROS interface
+    ├── ball_detector_node.py            HSV detector: camera → ball 3D position publisher
+    ├── rover_controller_node.py         State machine + MAVROS interface
+    ├── ml/                              YOLO/ONNX detector (cv2.dnn) + README
+    └── tf_model/                        TensorFlow SavedModel detector + README
 ```
+
+Run tests with `python3 -m pytest tests` (no ROS2 install required).
 
 ### Nodes
 
-**`ball_detector`**
+**`ball_detector`** — three interchangeable implementations, selected with the `detector` launch argument. All use the node name `ball_detector` and the same topics; run only one at a time.
+
+| `detector:=` | Executable | Method |
+|---|---|---|
+| `hsv` (default) | `ball_detector` | HSV colour segmentation + contour circularity filter |
+| `model` | `ball_detector_model` | YOLOv8/v5 ONNX via `cv2.dnn` (`ml/`), params `model_*`, `ball_class_id` (32) |
+| `tf` | `ball_detector_tf` | TF2 object-detection SavedModel (`tf_model/`), params `tf_*` (`tf_class_id` 37, 1-indexed) |
+
+`model` and `tf` subclass `BallDetectorNode` and override only `_detect_ball`, so the depth handling below is shared. Neither has been validated against a real model file.
+
 - Subscribes: `/camera/color/image_raw`, `/camera/aligned_depth_to_color/image_raw`, `/camera/color/camera_info`
-- Detects ball via HSV colour segmentation + contour circularity filter
+- Pairs each RGB frame with the closest-in-time buffered depth frame (rejects if > `max_depth_sync_s`)
+- Depth = median of valid pixels in a patch inside the ball (not a single pixel)
 - Deprojects pixel centroid to 3D using camera intrinsics
 - Publishes: `/ball_tracker/ball_detected` (Bool), `/ball_tracker/ball_position` (PointStamped in camera optical frame), `/ball_tracker/debug_image`
 
-**`rover_controller`** — 5-state machine
+**`rover_controller`** — 6-state machine
 - Subscribes: `/ball_tracker/ball_detected`, `/ball_tracker/ball_position`, `/mavros/state`, `/mavros/local_position/pose`
-- Publishes: `/mavros/setpoint_velocity/cmd_vel` (TwistStamped, 10 Hz; MAVROS needs `mav_frame: BODY_NED` for body-relative velocity — frame_id is ignored), `/ball_tracker/controller_state`
+- Publishes: `cmd_vel_topic` (default `/mavros/setpoint_velocity/cmd_vel`; TwistStamped, 10 Hz; MAVROS needs `mav_frame: BODY_NED` for body-relative velocity — frame_id is ignored), `/ball_tracker/controller_state`
 - Services: `/mavros/param/get` (geofence fetch)
 
 ### State Machine
@@ -58,12 +74,17 @@ Rover2/
 | State | Behaviour | Exit condition |
 |---|---|---|
 | `IDLE` | Stopped. Fetches geofence from FC on first connection. | `_is_activated()` true + fence ready |
-| `SCANNING` | Rotates at `scan_angular_speed`. | Ball detected → APPROACHING; timeout → GEOFENCE_SEARCH |
-| `APPROACHING` | P-control on bearing: `angular.z = -Kp × atan2(bx, bz)`. | Distance < `arrived_distance_m` → ARRIVED; ball lost > timeout → SCANNING |
-| `GEOFENCE_SEARCH` | Lawnmower waypoint path within geofence bounds. | Ball detected → APPROACHING; waypoints exhausted → IDLE |
+| `SCANNING` | Rotates at `scan_angular_speed`. | Valid ball → APPROACHING; swept yaw ≥ `scan_rotation_rad` (or `scan_timeout_s` backstop) → GEOFENCE_SEARCH |
+| `APPROACHING` | P-control on bearing in `base_link` (FLU): `angular.z = +Kp × atan2(left, forward)`; ball position is first transformed by the camera mount params. Holds still if the ball is not valid. | Distance < `arrived_distance_m` → ARRIVED; no valid ball for `ball_lost_timeout_s` → SCANNING |
+| `GEOFENCE_SEARCH` | Lawnmower waypoint path within geofence bounds. | Valid ball → APPROACHING; waypoints exhausted → IDLE |
 | `ARRIVED` | Stopped. | `_is_activated()` drops → IDLE |
+| `ERROR` | Stopped (latched). | `_is_activated()` drops → IDLE |
 
 Any state: `_is_activated()` false → IDLE + stop immediately.
+
+A ball is "valid" (`_ball_valid()`) only if the detector flag is true AND the last `ball_position` arrived within `ball_lost_timeout_s`; stale positions are never driven on.
+
+**ERROR triggers** (checked every control tick while activated): MAVROS `connected` false; `/mavros/state` silent > `mav_state_timeout_s`; local pose missing/stale (> 3× `pose_timeout_s`) during GEOFENCE_SEARCH; rover outside a circle fence's radius during GEOFENCE_SEARCH. On node shutdown a zero-velocity setpoint is published.
 
 ### Activation via MAVLink
 
@@ -83,7 +104,13 @@ On first MAVROS connection, async param fetch chain:
 FENCE_ENABLE → FENCE_TYPE (bit 1 = circle) → FENCE_RADIUS → ±radius as N/S/E/W bounds
 ```
 
+For a circle fence the lawnmower lanes are clipped to `radius − geofence_margin_m` so no waypoint lies outside the circle. Waypoints are local-position offsets (assumes the local origin is near home, where the fence is centred). Rectangle/config fallback bounds are used as-is.
+
 Falls back to `params.yaml` values if: service unavailable, fence disabled, or non-circle fence type.
+
+### MAVROS frame note
+
+MAVROS ignores the `frame_id` of `cmd_vel`; velocities are interpreted in the setpoint_velocity plugin's `mav_frame` (default `LOCAL_NED`). The controller sends body-relative (FLU) commands, so set `mav_frame: BODY_NED`. The yaw sign convention has been checked by unit test and analysis, **not yet in SITL**.
 
 ### RealSense Integration
 
@@ -115,11 +142,17 @@ ros2 launch rover_ball_tracker ball_tracker.launch.py
 | `scan_angular_speed` | `0.30 rad/s` | Rotation speed during scan |
 | `scan_rotation_rad` | `6.60` | Swept yaw (from pose) that ends the scan |
 | `scan_timeout_s` | `30.0` | Backstop only; must exceed `scan_rotation_rad / scan_angular_speed` |
-| `camera_mount_*` | `0` | Camera offset/yaw/pitch vs `base_link` (FLU) |
+| `camera_mount_{x,y}_m`, `camera_mount_{yaw,pitch}_rad` | `0` | Camera offset/yaw/pitch vs `base_link` (FLU; pitch>0 = down, yaw>0 = left) |
+| `cmd_vel_topic` | `/mavros/setpoint_velocity/cmd_vel` | Velocity setpoint topic |
+| `pose_timeout_s` / `mav_state_timeout_s` | `1.0` / `5.0` | Staleness limits for fault detection |
+| `geofence_margin_m` | `1.0` | Inset from an FC circle fence for the search path |
+| `max_depth_sync_s` | `0.1` | Max RGB/depth stamp difference when pairing frames |
 | `approach_speed` | `0.40 m/s` | Forward speed toward ball |
 | `approach_kp_yaw` | `0.80` | Bearing → yaw-rate proportional gain |
 | `arrived_distance_m` | `0.60` | Stop distance from ball |
 | `ball_lost_timeout_s` | `2.0` | Re-scan if ball invisible for this long |
 | `geofence_*_m` | `±10.0` | Fallback bounds (overridden by FC fence) |
-| `hsv_lower/upper_1` | White | Primary ball colour range |
+| `hsv_lower/upper_1` | White | Primary ball colour range (`hsv` detector) |
 | `use_second_range` | `false` | Enable orange ball detection |
+| `model_path`, `model_format`, `ball_class_id`, `model_conf_threshold` | `""`, `yolov8`, `32`, `0.40` | `model` detector (see `ml/README.md`) |
+| `tf_model_dir`, `tf_class_id`, `tf_score_threshold`, `tf_input_size` | `""`, `37`, `0.40`, `0` | `tf` detector (see `tf_model/README.md`) |
