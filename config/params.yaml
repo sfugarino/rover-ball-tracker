@@ -30,6 +30,10 @@ ball_detector:
     # ── Debug ────────────────────────────────────────────────────────────
     publish_debug_image: true    # annotated image on /ball_tracker/debug_image
 
+    # ── RGB / depth pairing & depth sampling ─────────────────────────────
+    max_depth_sync_s:         0.1   # reject depth frames further than this from the RGB stamp
+    min_valid_depth_fraction: 0.2   # share of the ball patch that must hold valid depth
+
 
 rover_controller:
   ros__parameters:
@@ -45,7 +49,8 @@ rover_controller:
 
     # ── Scan (rotation) phase ────────────────────────────────────────────
     scan_angular_speed: 0.30     # rad/s — slow enough for detection to catch up
-    scan_timeout_s:     15.0     # seconds before giving up and starting geofence search
+    scan_rotation_rad:  6.60     # swept yaw (from pose) that counts as a full scan (2π + ~5%)
+    scan_timeout_s:     30.0     # backstop only; must exceed scan_rotation_rad / scan_angular_speed
 
     # ── Approach phase ───────────────────────────────────────────────────
     approach_speed:       0.40   # m/s forward speed toward ball
@@ -71,6 +76,20 @@ rover_controller:
     geofence_lane_spacing_m:   2.0   # distance between parallel search lanes
     geofence_waypoint_speed:   0.50  # m/s during lawnmower search
     geofence_wp_accept_radius_m: 1.0 # waypoint reached when within this radius
+    geofence_margin_m:         1.0   # inset from an FC circle fence for the search path
+
+    # ── Camera mounting relative to base_link (FLU: x fwd, y left) ───────
+    camera_mount_x_m:       0.0      # forward offset of camera from base_link
+    camera_mount_y_m:       0.0      # left offset
+    camera_mount_yaw_rad:   0.0      # + = camera turned left
+    camera_mount_pitch_rad: 0.0      # + = camera tilted down
+
+    # ── Output / fault detection ─────────────────────────────────────────
+    # MAVROS ignores the frame_id on this topic.  For body-relative commands
+    # set the MAVROS setpoint_velocity plugin param  mav_frame: BODY_NED.
+    cmd_vel_topic:       "/mavros/setpoint_velocity/cmd_vel"
+    pose_timeout_s:      1.0         # local pose older than this is "stale"
+    mav_state_timeout_s: 5.0         # /mavros/state silent this long → ERROR
 
     # ── Safety caps ──────────────────────────────────────────────────────
     max_linear_speed:  0.80      # m/s — hard limit applied to every command

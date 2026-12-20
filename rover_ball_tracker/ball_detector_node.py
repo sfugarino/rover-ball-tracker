@@ -8,6 +8,7 @@ via HSV colour segmentation + circularity filtering, and publishes the ball's
 
 import threading
 import math
+from collections import deque
 
 import cv2
 import numpy as np
@@ -45,11 +46,15 @@ class BallDetectorNode(Node):
         self.declare_parameter('min_depth_m', 0.3)
         self.declare_parameter('max_depth_m', 8.0)
         self.declare_parameter('publish_debug_image', True)
+        # Max RGB/depth timestamp difference accepted when pairing frames.
+        self.declare_parameter('max_depth_sync_s', 0.1)
+        # Fraction of the sampled ball patch that must hold valid depth.
+        self.declare_parameter('min_valid_depth_fraction', 0.2)
 
         # --- Internal state ---
         self._bridge = CvBridge()
         self._lock = threading.Lock()
-        self._latest_depth: Image | None = None
+        self._depth_buffer: deque = deque(maxlen=5)   # recent depth frames
 
         self._fx = self._fy = self._cx = self._cy = None
         self._intrinsics_ready = False
@@ -98,14 +103,14 @@ class BallDetectorNode(Node):
 
     def _depth_cb(self, msg: Image):
         with self._lock:
-            self._latest_depth = msg
+            self._depth_buffer.append(msg)
 
     def _rgb_cb(self, msg: Image):
         if not self._intrinsics_ready:
             return
 
         with self._lock:
-            depth_msg = self._latest_depth
+            depth_msg = self._match_depth(msg)
 
         bgr = self._bridge.imgmsg_to_cv2(msg, desired_encoding='bgr8')
         detected, cx_px, cy_px, radius = self._detect_ball(bgr)
@@ -113,10 +118,64 @@ class BallDetectorNode(Node):
         self._pub_detected.publish(Bool(data=detected))
 
         if detected and depth_msg is not None:
-            self._publish_3d_position(msg, depth_msg, cx_px, cy_px)
+            self._publish_3d_position(msg, depth_msg, cx_px, cy_px, radius,
+                                      bgr.shape)
 
         if self.get_parameter('publish_debug_image').value:
             self._publish_debug(bgr, detected, cx_px, cy_px, radius)
+
+    @staticmethod
+    def _stamp_s(msg) -> float | None:
+        stamp = getattr(getattr(msg, 'header', None), 'stamp', None)
+        if stamp is None or not hasattr(stamp, 'sec'):
+            return None
+        return stamp.sec + stamp.nanosec * 1e-9
+
+    def _match_depth(self, rgb_msg: Image):
+        """Return the buffered depth frame closest in time to rgb_msg, or None
+        if none is within max_depth_sync_s.  Caller holds self._lock."""
+        if not self._depth_buffer:
+            return None
+        t_rgb = self._stamp_s(rgb_msg)
+        if t_rgb is None:
+            return self._depth_buffer[-1]   # no usable stamps: latest frame
+        best, best_dt = None, None
+        for d in self._depth_buffer:
+            t_d = self._stamp_s(d)
+            if t_d is None:
+                continue
+            dt = abs(t_rgb - t_d)
+            if best_dt is None or dt < best_dt:
+                best, best_dt = d, dt
+        if best is None:
+            return self._depth_buffer[-1]
+        if best_dt > self.get_parameter('max_depth_sync_s').value:
+            return None
+        return best
+
+    def _sample_depth_m(self, depth_img: np.ndarray, cx_px: int, cy_px: int,
+                        radius: int, rgb_shape=None) -> float | None:
+        """Median valid depth (metres) over a patch inside the ball, or None."""
+        h, w = depth_img.shape[:2]
+        if rgb_shape is not None and (rgb_shape[0] != h or rgb_shape[1] != w):
+            cx_px = int(cx_px * w / rgb_shape[1])
+            cy_px = int(cy_px * h / rgb_shape[0])
+            radius = int(radius * w / rgb_shape[1])
+        cx_px = min(max(cx_px, 0), w - 1)
+        cy_px = min(max(cy_px, 0), h - 1)
+        half = max(2, radius // 2)    # stay well inside the ball outline
+        patch = depth_img[max(cy_px - half, 0):cy_px + half + 1,
+                          max(cx_px - half, 0):cx_px + half + 1].astype(np.float64)
+        if patch.size == 0:
+            return None
+        if depth_img.dtype == np.uint16:
+            patch = patch / 1000.0     # RealSense default: millimetres
+        min_d = self.get_parameter('min_depth_m').value
+        max_d = self.get_parameter('max_depth_m').value
+        valid = patch[np.isfinite(patch) & (patch > min_d) & (patch < max_d)]
+        if valid.size < self.get_parameter('min_valid_depth_fraction').value * patch.size:
+            return None
+        return float(np.median(valid))
 
     # ------------------------------------------------------------------ #
     #  Detection                                                           #
@@ -170,19 +229,12 @@ class BallDetectorNode(Node):
         return False, 0, 0, 0
 
     def _publish_3d_position(self, rgb_msg: Image, depth_msg: Image,
-                              cx_px: int, cy_px: int):
+                              cx_px: int, cy_px: int, radius: int = 0,
+                              rgb_shape=None):
         depth_img = self._bridge.imgmsg_to_cv2(depth_msg, desired_encoding='passthrough')
 
-        # RealSense depth images are uint16 (millimetres) by default
-        raw = float(depth_img[cy_px, cx_px])
-        if depth_img.dtype == np.uint16:
-            depth_m = raw / 1000.0
-        else:
-            depth_m = raw  # assume already in metres (float32 encoding)
-
-        min_d = self.get_parameter('min_depth_m').value
-        max_d = self.get_parameter('max_depth_m').value
-        if not (min_d < depth_m < max_d):
+        depth_m = self._sample_depth_m(depth_img, cx_px, cy_px, radius, rgb_shape)
+        if depth_m is None:
             return
 
         # Camera optical frame: x=right, y=down, z=forward

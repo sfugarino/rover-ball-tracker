@@ -50,7 +50,7 @@ Rover2/
 
 **`rover_controller`** — 5-state machine
 - Subscribes: `/ball_tracker/ball_detected`, `/ball_tracker/ball_position`, `/mavros/state`, `/mavros/local_position/pose`
-- Publishes: `/mavros/setpoint_velocity/cmd_vel` (TwistStamped, frame=base_link, 10 Hz), `/ball_tracker/controller_state`
+- Publishes: `/mavros/setpoint_velocity/cmd_vel` (TwistStamped, 10 Hz; MAVROS needs `mav_frame: BODY_NED` for body-relative velocity — frame_id is ignored), `/ball_tracker/controller_state`
 - Services: `/mavros/param/get` (geofence fetch)
 
 ### State Machine
@@ -98,8 +98,8 @@ ros2 launch realsense2_camera rs_launch.py \
 ### Environment Setup
 
 ```bash
-bash setup_env.sh humble    # installs realsense2_camera + creates .venv
-source /opt/ros/humble/setup.bash
+bash setup_env.sh jazzy    # installs realsense2_camera + creates .venv
+source /opt/ros/jazzy/setup.bash
 source .venv/bin/activate
 cd ~/ros2_ws
 colcon build --packages-select rover_ball_tracker
@@ -113,7 +113,9 @@ ros2 launch rover_ball_tracker ball_tracker.launch.py
 |---|---|---|
 | `activation_mode` | `"GUIDED"` | ArduRover mode that activates navigation |
 | `scan_angular_speed` | `0.30 rad/s` | Rotation speed during scan |
-| `scan_timeout_s` | `15.0` | Seconds before fallback to geofence search |
+| `scan_rotation_rad` | `6.60` | Swept yaw (from pose) that ends the scan |
+| `scan_timeout_s` | `30.0` | Backstop only; must exceed `scan_rotation_rad / scan_angular_speed` |
+| `camera_mount_*` | `0` | Camera offset/yaw/pitch vs `base_link` (FLU) |
 | `approach_speed` | `0.40 m/s` | Forward speed toward ball |
 | `approach_kp_yaw` | `0.80` | Bearing → yaw-rate proportional gain |
 | `arrived_distance_m` | `0.60` | Stop distance from ball |

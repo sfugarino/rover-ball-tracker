@@ -3,9 +3,9 @@
 #
 # Usage:
 #   bash setup_env.sh [ROS_DISTRO]
-#   bash setup_env.sh humble    # default
+#   bash setup_env.sh humble 
 #   bash setup_env.sh iron
-#   bash setup_env.sh jazzy
+#   bash setup_env.sh jazzy # default
 #
 # Steps
 # -----
@@ -18,7 +18,7 @@
 
 set -euo pipefail
 
-ROS_DISTRO="${1:-humble}"
+ROS_DISTRO="${1:-jazzy}"
 VENV_DIR="$(pwd)/.venv"
 ROS_SETUP="/opt/ros/${ROS_DISTRO}/setup.bash"
 

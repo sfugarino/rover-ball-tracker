@@ -77,7 +77,12 @@ class RoverControllerNode(Node):
         self.declare_parameter('activation_mode', 'GUIDED')
 
         self.declare_parameter('scan_angular_speed', 0.30)     # rad/s
-        self.declare_parameter('scan_timeout_s', 15.0)         # full-rotation budget
+        # Scan ends when the rover has actually rotated this far (measured from
+        # the pose yaw) -- 2*pi plus ~5% margin.  scan_timeout_s is only a
+        # backstop (e.g. rover stuck / pose unavailable): it must exceed
+        # scan_rotation_rad / scan_angular_speed (~22 s at 0.30 rad/s).
+        self.declare_parameter('scan_rotation_rad', 2.0 * math.pi * 1.05)
+        self.declare_parameter('scan_timeout_s', 30.0)
 
         self.declare_parameter('approach_speed', 0.40)         # m/s forward
         self.declare_parameter('approach_kp_yaw', 0.80)        # bearing → yaw-rate gain
@@ -93,6 +98,25 @@ class RoverControllerNode(Node):
         self.declare_parameter('geofence_lane_spacing_m', 2.0)
         self.declare_parameter('geofence_waypoint_speed', 0.50)    # m/s
         self.declare_parameter('geofence_wp_accept_radius_m', 1.0)
+        # Inset applied to circle fences from the FC so the lawnmower path
+        # (and tracking error) stays inside the real fence.
+        self.declare_parameter('geofence_margin_m', 1.0)
+
+        # Camera mounting relative to base_link (FLU: x forward, y left).
+        # pitch > 0 = camera tilted down, yaw > 0 = camera turned left (CCW).
+        self.declare_parameter('camera_mount_x_m', 0.0)
+        self.declare_parameter('camera_mount_y_m', 0.0)
+        self.declare_parameter('camera_mount_yaw_rad', 0.0)
+        self.declare_parameter('camera_mount_pitch_rad', 0.0)
+
+        # Output.  NOTE: MAVROS ignores the header frame_id; the frame the twist
+        # is interpreted in is the setpoint_velocity plugin's `mav_frame`
+        # parameter.  For body-relative commands set mav_frame: BODY_NED.
+        self.declare_parameter('cmd_vel_topic', '/mavros/setpoint_velocity/cmd_vel')
+
+        # Fault detection (-> ERROR state while activated)
+        self.declare_parameter('pose_timeout_s', 1.0)
+        self.declare_parameter('mav_state_timeout_s', 5.0)
 
         self.declare_parameter('max_linear_speed', 0.80)   # m/s hard cap
         self.declare_parameter('max_angular_speed', 0.80)  # rad/s hard cap
@@ -102,13 +126,19 @@ class RoverControllerNode(Node):
         self._state = State.IDLE
         self._ball_detected = False
         self._ball_position: Optional[PointStamped] = None
-        self._ball_last_seen_s: Optional[float] = None
+        self._ball_position_time_s: Optional[float] = None
+        self._ball_last_valid_s: Optional[float] = None
 
         self._mav_state: Optional[MavState] = None
         self._current_pose: Optional[PoseStamped] = None
         self._current_yaw_rad: float = 0.0
+        self._mav_state_time_s: Optional[float] = None
+        self._pose_time_s: Optional[float] = None
 
         self._scan_start_time_s: Optional[float] = None
+        self._scan_angle_rad: float = 0.0
+        self._scan_last_t_s: Optional[float] = None
+        self._scan_last_yaw: Optional[float] = None
 
         self._geofence_waypoints: list[tuple[float, float]] = []
         self._geofence_wp_index: int = 0
@@ -116,6 +146,8 @@ class RoverControllerNode(Node):
         # Active geofence bounds (ENU metres from home).  Populated by
         # _start_fence_fetch(); overridden from params if FC fetch fails.
         self._fence_bounds: dict[str, float] = {}
+        # Circle-fence radius from the FC (None for rectangle/config fence).
+        self._fence_radius_m: Optional[float] = None
         self._fence_initialized: bool = False
         self._fence_fetching: bool = False
 
@@ -131,7 +163,7 @@ class RoverControllerNode(Node):
 
         # --- Publishers ---
         self._cmd_vel_pub = self.create_publisher(
-            TwistStamped, '/mavros/setpoint_velocity/cmd_vel', 10)
+            TwistStamped, self.get_parameter('cmd_vel_topic').value, 10)
         self._state_pub = self.create_publisher(
             String, '/ball_tracker/controller_state', 10)
 
@@ -150,15 +182,15 @@ class RoverControllerNode(Node):
 
     def _ball_detected_cb(self, msg: Bool):
         self._ball_detected = msg.data
-        if msg.data:
-            self._ball_last_seen_s = self._now()
 
     def _ball_position_cb(self, msg: PointStamped):
         self._ball_position = msg
+        self._ball_position_time_s = self._now()
 
     def _mav_state_cb(self, msg: MavState):
         prev = self._mav_state
         self._mav_state = msg
+        self._mav_state_time_s = self._now()
         if prev is not None:
             was = self._is_activated(prev)
             now = self._is_activated(msg)
@@ -169,6 +201,7 @@ class RoverControllerNode(Node):
 
     def _pose_cb(self, msg: PoseStamped):
         self._current_pose = msg
+        self._pose_time_s = self._now()
         q = msg.pose.orientation
         # Convert quaternion to ENU yaw (rad): east=0, north=π/2
         siny = 2.0 * (q.w * q.z + q.x * q.y)
@@ -188,6 +221,11 @@ class RoverControllerNode(Node):
                 self._set_state(State.IDLE)
             self._stop()
             return
+
+        fault = self._check_faults()
+        if fault is not None and self._state is not State.ERROR:
+            self.get_logger().error(f'Fault: {fault} — ERROR, stopping.')
+            self._set_state(State.ERROR)
 
         dispatch = {
             State.IDLE:            self._handle_idle,
@@ -223,47 +261,69 @@ class RoverControllerNode(Node):
         if self._scan_start_time_s is None:
             self._scan_start_time_s = now
 
-        if self._ball_detected and self._ball_position is not None:
+        if self._ball_valid():
             self.get_logger().info('Ball detected during scan — approaching.')
             self._set_state(State.APPROACHING)
             return
 
-        if now - self._scan_start_time_s >= self.get_parameter('scan_timeout_s').value:
-            self.get_logger().info('Scan timeout — starting geofence search.')
+        ang = self.get_parameter('scan_angular_speed').value
+        self._update_scan_angle(now, ang)
+
+        done_angle = self._scan_angle_rad >= self.get_parameter('scan_rotation_rad').value
+        timed_out = now - self._scan_start_time_s >= self.get_parameter('scan_timeout_s').value
+        if done_angle or timed_out:
+            self.get_logger().info(
+                f'Scan finished ({"full rotation" if done_angle else "timeout"}, '
+                f'{math.degrees(self._scan_angle_rad):.0f}° swept) — '
+                'starting geofence search.')
             self._init_geofence_waypoints()
             self._set_state(State.GEOFENCE_SEARCH)
             return
 
-        ang = self.get_parameter('scan_angular_speed').value
         self._send_vel(0.0, ang)
+
+    def _update_scan_angle(self, now: float, commanded_ang: float):
+        """Accumulate rotation swept during the scan (pose yaw, else open-loop)."""
+        dt = 0.0 if self._scan_last_t_s is None else now - self._scan_last_t_s
+        self._scan_last_t_s = now
+        if self._pose_fresh():
+            if self._scan_last_yaw is not None:
+                delta = self._wrap_angle(self._current_yaw_rad - self._scan_last_yaw)
+                self._scan_angle_rad += abs(delta)
+            self._scan_last_yaw = self._current_yaw_rad
+        else:
+            self._scan_last_yaw = None
+            self._scan_angle_rad += abs(commanded_ang) * dt
 
     def _handle_approaching(self):
         now = self._now()
         lost_timeout = self.get_parameter('ball_lost_timeout_s').value
 
-        if not self._ball_detected or self._ball_position is None:
-            if (self._ball_last_seen_s is not None
-                    and now - self._ball_last_seen_s > lost_timeout):
+        if not self._ball_valid():
+            # No fresh detection+position: hold still, and re-scan once the
+            # ball has been missing for ball_lost_timeout_s.
+            self._stop()
+            if (self._ball_last_valid_s is None
+                    or now - self._ball_last_valid_s > lost_timeout):
                 self.get_logger().info('Ball lost — re-scanning.')
                 self._set_state(State.SCANNING)
             return
+        self._ball_last_valid_s = now
 
-        # Camera optical frame: x=right, y=down, z=forward
-        bx = self._ball_position.point.x
-        bz = self._ball_position.point.z
-        horiz_dist = math.hypot(bx, bz)
-        bearing_rad = math.atan2(bx, bz)   # positive → ball to the right
+        forward, left = self._ball_in_body(self._ball_position)
+        horiz_dist = math.hypot(forward, left)
+        bearing_rad = math.atan2(left, forward)   # positive → ball to the left
 
         if horiz_dist < self.get_parameter('arrived_distance_m').value:
             self.get_logger().info(f'Arrived! Distance to ball: {horiz_dist:.2f} m')
             self._set_state(State.ARRIVED)
             return
 
-        # Proportional bearing correction: ball right → turn right (−angular.z in ROS)
+        # ROS body frame is FLU: +angular.z turns left, so ball left → +yaw rate.
         kp = self.get_parameter('approach_kp_yaw').value
         fwd = min(self.get_parameter('approach_speed').value,
                   self.get_parameter('max_linear_speed').value)
-        ang = -kp * bearing_rad
+        ang = kp * bearing_rad
         self._send_vel(fwd, ang)
 
     def _handle_geofence_search(self):
@@ -272,7 +332,7 @@ class RoverControllerNode(Node):
             self._set_state(State.IDLE)
             return
 
-        if self._ball_detected and self._ball_position is not None:
+        if self._ball_valid():
             self.get_logger().info('Ball found during geofence search — approaching.')
             self._set_state(State.APPROACHING)
             return
@@ -282,7 +342,8 @@ class RoverControllerNode(Node):
             self._set_state(State.IDLE)
             return
 
-        if self._current_pose is None:
+        if not self._pose_fresh():
+            self._stop()
             return
 
         wp_x, wp_y = self._geofence_waypoints[self._geofence_wp_index]
@@ -290,6 +351,15 @@ class RoverControllerNode(Node):
         py = self._current_pose.pose.position.y
         dx, dy = wp_x - px, wp_y - py
         dist = math.hypot(dx, dy)
+
+        # Hard guard: never keep driving outside a circle fence.  (Assumes the
+        # local-position origin is at/near home, where the FC fence is centred.)
+        if (self._fence_radius_m is not None
+                and math.hypot(px, py) > self._fence_radius_m):
+            self.get_logger().error('Rover outside geofence radius — ERROR.')
+            self._set_state(State.ERROR)
+            self._stop()
+            return
 
         if dist < self.get_parameter('geofence_wp_accept_radius_m').value:
             self.get_logger().info(
@@ -384,6 +454,7 @@ class RoverControllerNode(Node):
             result = future.result()
             if result.success and result.value.real > 0.0:
                 r = float(result.value.real)
+                self._fence_radius_m = r
                 # Circle fence → symmetric bounding box in local ENU
                 self._fence_bounds = {
                     'north':  r,
@@ -408,6 +479,7 @@ class RoverControllerNode(Node):
 
     def _apply_config_geofence(self):
         """Load geofence bounds from params.yaml (fallback path)."""
+        self._fence_radius_m = None
         self._fence_bounds = {
             'north': self.get_parameter('geofence_north_m').value,
             'south': self.get_parameter('geofence_south_m').value,
@@ -440,16 +512,35 @@ class RoverControllerNode(Node):
         spacing = self.get_parameter('geofence_lane_spacing_m').value
 
         waypoints: list[tuple[float, float]] = []
-        northing = south
         go_east = True
 
+        # Circle fence: keep every lane inside (radius - margin).  Lane ends
+        # lie on that circle and the circle is convex, so the straight links
+        # between lanes stay inside too.
+        circle_r: Optional[float] = None
+        if self._fence_radius_m is not None:
+            circle_r = self._fence_radius_m - self.get_parameter('geofence_margin_m').value
+            if circle_r <= 0.0:
+                self.get_logger().warn('Geofence margin >= radius — no search path.')
+                self._geofence_waypoints = []
+                self._geofence_wp_index = 0
+                return
+
+        northing = south if circle_r is None else max(south, -circle_r)
         while northing <= north + 1e-6:
+            lo, hi = west, east
+            if circle_r is not None:
+                if abs(northing) > circle_r:
+                    northing += spacing
+                    continue
+                half = math.sqrt(max(0.0, circle_r ** 2 - northing ** 2))
+                lo, hi = max(west, -half), min(east, half)
             if go_east:
-                waypoints.append((west, northing))
-                waypoints.append((east, northing))
+                waypoints.append((lo, northing))
+                waypoints.append((hi, northing))
             else:
-                waypoints.append((east, northing))
-                waypoints.append((west, northing))
+                waypoints.append((hi, northing))
+                waypoints.append((lo, northing))
             northing += spacing
             go_east = not go_east
 
@@ -475,6 +566,58 @@ class RoverControllerNode(Node):
             return False
         activation_mode = self.get_parameter('activation_mode').value
         return s.armed and s.mode == activation_mode
+
+    # ------------------------------------------------------------------ #
+    #  Validity / fault checks                                             #
+    # ------------------------------------------------------------------ #
+
+    def _ball_valid(self) -> bool:
+        """True when the detector reports a ball AND its position is fresh."""
+        if not self._ball_detected or self._ball_position is None:
+            return False
+        if self._ball_position_time_s is None:
+            return False
+        age = self._now() - self._ball_position_time_s
+        return age <= self.get_parameter('ball_lost_timeout_s').value
+
+    def _pose_fresh(self) -> bool:
+        if self._current_pose is None or self._pose_time_s is None:
+            return False
+        return self._now() - self._pose_time_s <= self.get_parameter('pose_timeout_s').value
+
+    def _check_faults(self) -> Optional[str]:
+        """Return a description of an active fault, or None."""
+        s = self._mav_state
+        if s is not None and not getattr(s, 'connected', True):
+            return 'MAVROS lost connection to the flight controller'
+        if (self._mav_state_time_s is not None
+                and self._now() - self._mav_state_time_s
+                > self.get_parameter('mav_state_timeout_s').value):
+            return '/mavros/state is stale'
+        if self._state is State.GEOFENCE_SEARCH:
+            limit = 3.0 * self.get_parameter('pose_timeout_s').value
+            if (self._pose_time_s is None
+                    or self._now() - self._pose_time_s > limit):
+                return 'local position is missing/stale during geofence search'
+        return None
+
+    def _ball_in_body(self, ball: PointStamped) -> tuple[float, float]:
+        """
+        Ball position in base_link (FLU) as (forward, left) metres, applying the
+        camera mount pitch/yaw/offset.  Optical frame: x right, y down, z fwd.
+        """
+        # Optical → camera FLU
+        cf, cl, cu = ball.point.z, -ball.point.x, -ball.point.y
+        pitch = self.get_parameter('camera_mount_pitch_rad').value
+        yaw = self.get_parameter('camera_mount_yaw_rad').value
+        # Pitch down about the left axis (only forward/up mix; left unchanged)
+        bf = cf * math.cos(pitch) + cu * math.sin(pitch)
+        bl = cl
+        # Yaw about up
+        f = bf * math.cos(yaw) - bl * math.sin(yaw)
+        l = bf * math.sin(yaw) + bl * math.cos(yaw)
+        return (f + self.get_parameter('camera_mount_x_m').value,
+                l + self.get_parameter('camera_mount_y_m').value)
 
     # ------------------------------------------------------------------ #
     #  MAVROS helpers                                                      #
@@ -504,6 +647,11 @@ class RoverControllerNode(Node):
         old = self._state
         if new is State.SCANNING:
             self._scan_start_time_s = None
+            self._scan_angle_rad = 0.0
+            self._scan_last_t_s = None
+            self._scan_last_yaw = None
+        if new is State.APPROACHING:
+            self._ball_last_valid_s = self._now()
         self._state = new
         self.get_logger().info(f'State: {old.name} → {new.name}')
 
@@ -530,5 +678,10 @@ def main(args=None):
     except KeyboardInterrupt:
         pass
     finally:
+        # Leave the autopilot with an explicit zero-velocity setpoint.
+        try:
+            node._stop()
+        except Exception:
+            pass
         node.destroy_node()
         rclpy.try_shutdown()

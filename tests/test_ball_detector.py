@@ -156,3 +156,66 @@ class TestPublish3DPosition:
         node._publish_3d_position(FakeRgbMsg(), depth_image(0), 320, 240)
 
         assert node._pub_position.messages == []
+
+
+# ---------------------------------------------------------------------------
+# Depth sampling and RGB/depth pairing
+# ---------------------------------------------------------------------------
+
+class Stamp:
+    def __init__(self, t):
+        self.sec = int(t)
+        self.nanosec = int((t - int(t)) * 1e9)
+
+
+class StampedMsg:
+    def __init__(self, t, frame_id='cam'):
+        from rover_ball_tracker import ball_detector_node  # noqa: F401
+        self.header = type('H', (), {})()
+        self.header.stamp = Stamp(t)
+        self.header.frame_id = frame_id
+        self.cv_array = None
+
+
+class TestDepthSampling:
+
+    def test_zero_centre_pixel_uses_surrounding_median(self, node):
+        d = depth_image(2000)
+        d[240, 320] = 0                      # invalid pixel exactly at centre
+        assert node._sample_depth_m(d, 320, 240, 40) == pytest.approx(2.0)
+
+    def test_outliers_rejected_by_median(self, node):
+        d = depth_image(2000)
+        d[235:240, 315:325] = 500            # a few near speckles
+        assert node._sample_depth_m(d, 320, 240, 40) == pytest.approx(2.0)
+
+    def test_mostly_invalid_patch_returns_none(self, node):
+        assert node._sample_depth_m(depth_image(0), 320, 240, 40) is None
+
+    def test_centre_outside_image_is_clamped_not_raised(self, node):
+        d = depth_image(2000)
+        assert node._sample_depth_m(d, 9999, 9999, 40) == pytest.approx(2.0)
+
+    def test_scales_coordinates_when_resolutions_differ(self, node):
+        d = depth_image(1500, height=240, width=320)
+        assert node._sample_depth_m(d, 600, 400, 40, rgb_shape=(480, 640, 3)) \
+            == pytest.approx(1.5)
+
+
+class TestDepthPairing:
+
+    def _node_with_depths(self, node, times):
+        for t in times:
+            node._depth_cb(StampedMsg(t))
+
+    def test_picks_closest_stamp(self, node):
+        self._node_with_depths(node, [10.00, 10.03, 10.06])
+        got = node._match_depth(StampedMsg(10.04))
+        assert node._stamp_s(got) == pytest.approx(10.03)
+
+    def test_rejects_depth_too_far_in_time(self, node):
+        self._node_with_depths(node, [10.0])
+        assert node._match_depth(StampedMsg(11.0)) is None
+
+    def test_no_depth_yet(self, node):
+        assert node._match_depth(StampedMsg(1.0)) is None

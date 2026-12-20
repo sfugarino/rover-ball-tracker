@@ -17,7 +17,7 @@ The rover performs a slow rotation scan to search for the ball. If detected, it 
 
 ## Software Requirements
 
-- Ubuntu 22.04 (ROS2 Humble) or Ubuntu 24.04 (ROS2 Jazzy)
+- Ubuntu 22.04 (ROS2 humble) or Ubuntu 24.04 (ROS2 Jazzy)
 - [MAVROS](https://github.com/mavlink/mavros) (`ros-<distro>-mavros`)
 - [Intel RealSense ROS2 wrapper](https://github.com/IntelRealSense/realsense-ros) (installed by `setup_env.sh`)
 
@@ -53,13 +53,13 @@ This installs the RealSense ROS2 wrapper via apt, sets up udev rules, creates a 
 
 ```bash
 cd ~/path/to/Rover2
-bash setup_env.sh humble    # or: iron, jazzy
+bash setup_env.sh jazzy    # or: iron, humble
 ```
 
 ### 3. Build the package
 
 ```bash
-source /opt/ros/humble/setup.bash
+source /opt/ros/jazzy/setup.bash
 source .venv/bin/activate
 
 mkdir -p ~/ros2_ws/src
@@ -92,13 +92,13 @@ Open three terminals:
 
 **Terminal 1 — MAVROS**
 ```bash
-source /opt/ros/humble/setup.bash
+source /opt/ros/jazzy/setup.bash
 ros2 launch mavros apm.launch fcu_url:=/dev/ttyUSB0:921600
 ```
 
 **Terminal 2 — RealSense camera**
 ```bash
-source /opt/ros/humble/setup.bash
+source /opt/ros/jazzy/setup.bash
 ros2 launch realsense2_camera rs_launch.py \
   align_depth.enable:=true \
   pointcloud.enable:=true
@@ -106,7 +106,7 @@ ros2 launch realsense2_camera rs_launch.py \
 
 **Terminal 3 — Ball tracker**
 ```bash
-source /opt/ros/humble/setup.bash
+source /opt/ros/jazzy/setup.bash
 source .venv/bin/activate
 source ~/ros2_ws/install/setup.bash
 ros2 launch rover_ball_tracker ball_tracker.launch.py
@@ -195,7 +195,10 @@ ros2 run rqt_image_view rqt_image_view /ball_tracker/debug_image
 |---|---|---|
 | `activation_mode` | `GUIDED` | ArduRover mode that activates tracking |
 | `scan_angular_speed` | `0.30 rad/s` | Rotation speed during scan phase |
-| `scan_timeout_s` | `15.0 s` | Time before falling back to geofence search |
+| `scan_rotation_rad` | `6.60` | Yaw swept (measured from pose) that completes the scan |
+| `scan_timeout_s` | `30.0 s` | Backstop if the rotation can't be measured; must exceed `scan_rotation_rad / scan_angular_speed` |
+| `camera_mount_{x,y}_m`, `camera_mount_{yaw,pitch}_rad` | `0` | Camera pose relative to `base_link` (FLU) |
+| `geofence_margin_m` | `1.0 m` | Inset from an FC circle fence for the search path |
 | `approach_speed` | `0.40 m/s` | Forward speed toward ball |
 | `approach_kp_yaw` | `0.80` | Bearing-to-yaw-rate proportional gain |
 | `arrived_distance_m` | `0.60 m` | Distance at which rover stops |
