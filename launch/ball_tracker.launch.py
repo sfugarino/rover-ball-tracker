@@ -20,7 +20,7 @@ def generate_launch_description():
     detector_arg = DeclareLaunchArgument(
         'detector',
         default_value='hsv',
-        description="Ball detector: 'hsv' (colour) or 'model' (YOLO ONNX; set model_path)",
+        description="Ball detector: 'hsv' (colour), 'model' (YOLO ONNX) or 'tf' (TensorFlow)",
     )
 
     params_file = LaunchConfiguration('params_file')
@@ -46,6 +46,16 @@ def generate_launch_description():
         condition=IfCondition(PythonExpression(["'", detector, "' == 'model'"])),
     )
 
+    tf_detector_node = Node(
+        package='rover_ball_tracker',
+        executable='ball_detector_tf',
+        name='ball_detector',
+        parameters=[params_file],
+        output='screen',
+        emulate_tty=True,
+        condition=IfCondition(PythonExpression(["'", detector, "' == 'tf'"])),
+    )
+
     rover_controller_node = Node(
         package='rover_ball_tracker',
         executable='rover_controller',
@@ -61,5 +71,6 @@ def generate_launch_description():
         LogInfo(msg=['Using params file: ', params_file]),
         ball_detector_node,
         model_detector_node,
+        tf_detector_node,
         rover_controller_node,
     ])

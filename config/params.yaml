@@ -39,6 +39,12 @@ ball_detector:
     model_nms_threshold:  0.45
     model_use_cuda:       false
 
+    # ── TensorFlow detector (only used by `detector:=tf`; see rover_ball_tracker/tf_model/README.md)
+    tf_model_dir:        ""         # TF2 SavedModel directory (required for the TF detector)
+    tf_class_id:         37         # COCO "sports ball" (1-indexed); -1 = any class
+    tf_score_threshold:  0.40
+    tf_input_size:       0          # 0 = feed frame as-is; >0 = resize to square first
+
     # ── RGB / depth pairing & depth sampling ─────────────────────────────
     max_depth_sync_s:         0.1   # reject depth frames further than this from the RGB stamp
     min_valid_depth_fraction: 0.2   # share of the ball patch that must hold valid depth

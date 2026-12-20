@@ -12,3 +12,6 @@ opencv-python-headless>=4.8.0   # headless: no GUI deps, safe for embedded/serve
 
 # Transforms / geometry helpers used in testing / offline scripts
 transforms3d>=0.4.1
+
+# Optional: only for the TensorFlow detector (detector:=tf), see rover_ball_tracker/tf_model/README.md
+# tensorflow>=2.12
