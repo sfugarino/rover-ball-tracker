@@ -1,0 +1,1844 @@
+apiVersion: v1
+data:
+  ollama-dashboard.json: |-
+    {
+     "uid": "ollama-k3s",
+     "title": "Ollama (k3s)",
+     "tags": [
+      "ollama",
+      "llm",
+      "k3s"
+     ],
+     "timezone": "browser",
+     "schemaVersion": 39,
+     "version": 9,
+     "refresh": "30s",
+     "time": {
+      "from": "now-3h",
+      "to": "now"
+     },
+     "templating": {
+      "list": [
+       {
+        "name": "datasource",
+        "type": "datasource",
+        "query": "prometheus",
+        "current": {},
+        "label": "Datasource"
+       },
+       {
+        "name": "node",
+        "type": "query",
+        "datasource": {
+         "type": "prometheus",
+         "uid": "${datasource}"
+        },
+        "query": {
+         "query": "label_values(kube_pod_info{namespace=\"ollama\",pod=~\"ollama-[a-f0-9]+-[a-z0-9]+\"}, node)",
+         "refId": "n"
+        },
+        "refresh": 2,
+        "hide": 2,
+        "current": {}
+       },
+       {
+        "name": "instance",
+        "type": "query",
+        "datasource": {
+         "type": "prometheus",
+         "uid": "${datasource}"
+        },
+        "query": {
+         "query": "label_values(node_uname_info{nodename=\"$node\"}, instance)",
+         "refId": "i"
+        },
+        "refresh": 2,
+        "hide": 2,
+        "current": {}
+       }
+      ]
+     },
+     "panels": [
+      {
+       "id": 1,
+       "title": "Pod ready",
+       "type": "stat",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+       },
+       "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 4,
+        "h": 4
+       },
+       "targets": [
+        {
+         "refId": "A",
+         "expr": "max(kube_pod_status_ready{namespace=\"ollama\",pod=~\"ollama-[a-f0-9]+-[a-z0-9]+\",condition=\"true\"})",
+         "legendFormat": "",
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         }
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "short",
+         "mappings": [
+          {
+           "type": "value",
+           "options": {
+            "0": {
+             "text": "Not ready",
+             "color": "red"
+            },
+            "1": {
+             "text": "Ready",
+             "color": "green"
+            }
+           }
+          }
+         ],
+         "thresholds": {
+          "mode": "absolute",
+          "steps": [
+           {
+            "color": "red",
+            "value": null
+           },
+           {
+            "color": "green",
+            "value": 1
+           }
+          ]
+         }
+        },
+        "overrides": []
+       }
+      },
+      {
+       "id": 2,
+       "title": "Restarts",
+       "type": "stat",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+       },
+       "gridPos": {
+        "x": 4,
+        "y": 0,
+        "w": 4,
+        "h": 4
+       },
+       "targets": [
+        {
+         "refId": "A",
+         "expr": "sum(kube_pod_container_status_restarts_total{namespace=\"ollama\",pod=~\"ollama-[a-f0-9]+-[a-z0-9]+\"})",
+         "legendFormat": "",
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         }
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "short",
+         "thresholds": {
+          "mode": "absolute",
+          "steps": [
+           {
+            "color": "green",
+            "value": null
+           },
+           {
+            "color": "orange",
+            "value": 1
+           },
+           {
+            "color": "red",
+            "value": 5
+           }
+          ]
+         }
+        },
+        "overrides": []
+       }
+      },
+      {
+       "id": 3,
+       "title": "Pod age",
+       "type": "stat",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+       },
+       "gridPos": {
+        "x": 8,
+        "y": 0,
+        "w": 4,
+        "h": 4
+       },
+       "targets": [
+        {
+         "refId": "A",
+         "expr": "time() - max(kube_pod_start_time{namespace=\"ollama\",pod=~\"ollama-[a-f0-9]+-[a-z0-9]+\"})",
+         "legendFormat": "",
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         }
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "s"
+        },
+        "overrides": []
+       }
+      },
+      {
+       "id": 4,
+       "title": "Running on node",
+       "type": "stat",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+       },
+       "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 4,
+        "h": 4
+       },
+       "targets": [
+        {
+         "refId": "A",
+         "expr": "max by (node) (kube_pod_info{namespace=\"ollama\",pod=~\"ollama-[a-f0-9]+-[a-z0-9]+\"})",
+         "legendFormat": "{{node}}",
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         }
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "short"
+        },
+        "overrides": []
+       }
+      },
+      {
+       "id": 5,
+       "title": "Memory vs request",
+       "type": "stat",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+       },
+       "gridPos": {
+        "x": 16,
+        "y": 0,
+        "w": 8,
+        "h": 4
+       },
+       "targets": [
+        {
+         "refId": "A",
+         "expr": "sum(container_memory_working_set_bytes{namespace=\"ollama\",pod=~\"ollama-[a-f0-9]+-[a-z0-9]+\",container=\"ollama\"})",
+         "legendFormat": "working set",
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         }
+        },
+        {
+         "refId": "B",
+         "expr": "sum(kube_pod_container_resource_requests{namespace=\"ollama\",pod=~\"ollama-[a-f0-9]+-[a-z0-9]+\",resource=\"memory\"})",
+         "legendFormat": "request",
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         }
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "bytes"
+        },
+        "overrides": []
+       }
+      },
+      {
+       "id": 6,
+       "title": "CPU usage (cores)",
+       "type": "timeseries",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+       },
+       "gridPos": {
+        "x": 0,
+        "y": 4,
+        "w": 12,
+        "h": 8
+       },
+       "targets": [
+        {
+         "refId": "A",
+         "expr": "sum(rate(container_cpu_usage_seconds_total{namespace=\"ollama\",pod=~\"ollama-[a-f0-9]+-[a-z0-9]+\",container=\"ollama\"}[2m]))",
+         "legendFormat": "usage",
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         }
+        },
+        {
+         "refId": "B",
+         "expr": "sum(kube_pod_container_resource_requests{namespace=\"ollama\",pod=~\"ollama-[a-f0-9]+-[a-z0-9]+\",resource=\"cpu\"})",
+         "legendFormat": "request",
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         }
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "short",
+         "custom": {
+          "fillOpacity": 15,
+          "lineWidth": 1
+         }
+        },
+        "overrides": []
+       },
+       "options": {
+        "legend": {
+         "displayMode": "list",
+         "placement": "bottom"
+        },
+        "tooltip": {
+         "mode": "multi"
+        }
+       }
+      },
+      {
+       "id": 7,
+       "title": "Memory working set",
+       "type": "timeseries",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+       },
+       "gridPos": {
+        "x": 12,
+        "y": 4,
+        "w": 12,
+        "h": 8
+       },
+       "targets": [
+        {
+         "refId": "A",
+         "expr": "sum(container_memory_working_set_bytes{namespace=\"ollama\",pod=~\"ollama-[a-f0-9]+-[a-z0-9]+\",container=\"ollama\"})",
+         "legendFormat": "working set",
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         }
+        },
+        {
+         "refId": "B",
+         "expr": "sum(container_memory_rss{namespace=\"ollama\",pod=~\"ollama-[a-f0-9]+-[a-z0-9]+\",container=\"ollama\"})",
+         "legendFormat": "RSS",
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         }
+        },
+        {
+         "refId": "C",
+         "expr": "sum(kube_pod_container_resource_requests{namespace=\"ollama\",pod=~\"ollama-[a-f0-9]+-[a-z0-9]+\",resource=\"memory\"})",
+         "legendFormat": "request",
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         }
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "bytes",
+         "custom": {
+          "fillOpacity": 15,
+          "lineWidth": 1
+         }
+        },
+        "overrides": []
+       },
+       "options": {
+        "legend": {
+         "displayMode": "list",
+         "placement": "bottom"
+        },
+        "tooltip": {
+         "mode": "multi"
+        }
+       }
+      },
+      {
+       "id": 8,
+       "title": "Network throughput",
+       "type": "timeseries",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+       },
+       "gridPos": {
+        "x": 0,
+        "y": 12,
+        "w": 8,
+        "h": 8
+       },
+       "targets": [
+        {
+         "refId": "A",
+         "expr": "sum(rate(container_network_receive_bytes_total{namespace=\"ollama\",pod=~\"ollama-[a-f0-9]+-[a-z0-9]+\"}[2m]))",
+         "legendFormat": "receive (prompts, model pulls)",
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         }
+        },
+        {
+         "refId": "B",
+         "expr": "sum(rate(container_network_transmit_bytes_total{namespace=\"ollama\",pod=~\"ollama-[a-f0-9]+-[a-z0-9]+\"}[2m]))",
+         "legendFormat": "transmit (responses)",
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         }
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "Bps",
+         "custom": {
+          "fillOpacity": 15,
+          "lineWidth": 1
+         }
+        },
+        "overrides": []
+       },
+       "options": {
+        "legend": {
+         "displayMode": "list",
+         "placement": "bottom"
+        },
+        "tooltip": {
+         "mode": "multi"
+        }
+       }
+      },
+      {
+       "id": 9,
+       "title": "Disk read (model loads)",
+       "type": "timeseries",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+       },
+       "gridPos": {
+        "x": 8,
+        "y": 12,
+        "w": 8,
+        "h": 8
+       },
+       "targets": [
+        {
+         "refId": "A",
+         "expr": "sum(rate(container_fs_reads_bytes_total{namespace=\"ollama\",pod=~\"ollama-[a-f0-9]+-[a-z0-9]+\",container=\"ollama\"}[2m]))",
+         "legendFormat": "read",
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         }
+        },
+        {
+         "refId": "B",
+         "expr": "sum(rate(container_fs_writes_bytes_total{namespace=\"ollama\",pod=~\"ollama-[a-f0-9]+-[a-z0-9]+\",container=\"ollama\"}[2m]))",
+         "legendFormat": "write",
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         }
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "Bps",
+         "custom": {
+          "fillOpacity": 15,
+          "lineWidth": 1
+         }
+        },
+        "overrides": []
+       },
+       "options": {
+        "legend": {
+         "displayMode": "list",
+         "placement": "bottom"
+        },
+        "tooltip": {
+         "mode": "multi"
+        }
+       }
+      },
+      {
+       "id": 10,
+       "title": "CPU throttling",
+       "type": "timeseries",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+       },
+       "gridPos": {
+        "x": 16,
+        "y": 12,
+        "w": 8,
+        "h": 8
+       },
+       "targets": [
+        {
+         "refId": "A",
+         "expr": "sum(rate(container_cpu_cfs_throttled_periods_total{namespace=\"ollama\",pod=~\"ollama-[a-f0-9]+-[a-z0-9]+\",container=\"ollama\"}[2m])) / sum(rate(container_cpu_cfs_periods_total{namespace=\"ollama\",pod=~\"ollama-[a-f0-9]+-[a-z0-9]+\",container=\"ollama\"}[2m]))",
+         "legendFormat": "throttled",
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         }
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "percentunit",
+         "custom": {
+          "fillOpacity": 15,
+          "lineWidth": 1
+         }
+        },
+        "overrides": []
+       },
+       "options": {
+        "legend": {
+         "displayMode": "list",
+         "placement": "bottom"
+        },
+        "tooltip": {
+         "mode": "multi"
+        }
+       }
+      },
+      {
+       "id": 99,
+       "type": "row",
+       "title": "Host node (GPU board)",
+       "gridPos": {
+        "x": 0,
+        "y": 20,
+        "w": 24,
+        "h": 1
+       },
+       "collapsed": false,
+       "panels": []
+      },
+      {
+       "id": 11,
+       "title": "Node CPU busy",
+       "type": "timeseries",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+       },
+       "gridPos": {
+        "x": 0,
+        "y": 21,
+        "w": 8,
+        "h": 8
+       },
+       "targets": [
+        {
+         "refId": "A",
+         "expr": "1 - avg(rate(node_cpu_seconds_total{instance=~\"$instance\",mode=\"idle\"}[2m]))",
+         "legendFormat": "cpu",
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         }
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "percentunit",
+         "custom": {
+          "fillOpacity": 15,
+          "lineWidth": 1
+         }
+        },
+        "overrides": []
+       },
+       "options": {
+        "legend": {
+         "displayMode": "list",
+         "placement": "bottom"
+        },
+        "tooltip": {
+         "mode": "multi"
+        }
+       }
+      },
+      {
+       "id": 12,
+       "title": "Node memory used",
+       "type": "timeseries",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+       },
+       "gridPos": {
+        "x": 8,
+        "y": 21,
+        "w": 8,
+        "h": 8
+       },
+       "targets": [
+        {
+         "refId": "A",
+         "expr": "1 - node_memory_MemAvailable_bytes{instance=~\"$instance\"} / node_memory_MemTotal_bytes{instance=~\"$instance\"}",
+         "legendFormat": "used",
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         }
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "percentunit",
+         "custom": {
+          "fillOpacity": 15,
+          "lineWidth": 1
+         }
+        },
+        "overrides": []
+       },
+       "options": {
+        "legend": {
+         "displayMode": "list",
+         "placement": "bottom"
+        },
+        "tooltip": {
+         "mode": "multi"
+        }
+       }
+      },
+      {
+       "id": 13,
+       "title": "Node temperature",
+       "type": "timeseries",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+       },
+       "gridPos": {
+        "x": 16,
+        "y": 21,
+        "w": 8,
+        "h": 8
+       },
+       "targets": [
+        {
+         "refId": "A",
+         "expr": "node_hwmon_temp_celsius{instance=~\"$instance\"}",
+         "legendFormat": "{{chip}} {{sensor}}",
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         }
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "celsius",
+         "custom": {
+          "fillOpacity": 15,
+          "lineWidth": 1
+         }
+        },
+        "overrides": []
+       },
+       "options": {
+        "legend": {
+         "displayMode": "list",
+         "placement": "bottom"
+        },
+        "tooltip": {
+         "mode": "multi"
+        }
+       }
+      },
+      {
+       "id": 120,
+       "type": "row",
+       "title": "Ollama models",
+       "gridPos": {
+        "x": 0,
+        "y": 29,
+        "w": 24,
+        "h": 1
+       },
+       "collapsed": false,
+       "panels": []
+      },
+      {
+       "id": 101,
+       "title": "Exporter up",
+       "type": "stat",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+       },
+       "gridPos": {
+        "x": 0,
+        "y": 30,
+        "w": 4,
+        "h": 4
+       },
+       "targets": [
+        {
+         "refId": "A",
+         "expr": "max(ollama_up)",
+         "legendFormat": "",
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         }
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "short",
+         "mappings": [
+          {
+           "type": "value",
+           "options": {
+            "0": {
+             "text": "Down",
+             "color": "red"
+            },
+            "1": {
+             "text": "Up",
+             "color": "green"
+            }
+           }
+          }
+         ]
+        },
+        "overrides": []
+       }
+      },
+      {
+       "id": 102,
+       "title": "Models loaded",
+       "type": "stat",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+       },
+       "gridPos": {
+        "x": 4,
+        "y": 30,
+        "w": 4,
+        "h": 4
+       },
+       "targets": [
+        {
+         "refId": "A",
+         "expr": "max(ollama_running_models)",
+         "legendFormat": "",
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         }
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "short"
+        },
+        "overrides": []
+       }
+      },
+      {
+       "id": 103,
+       "title": "Models installed",
+       "type": "stat",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+       },
+       "gridPos": {
+        "x": 8,
+        "y": 30,
+        "w": 4,
+        "h": 4
+       },
+       "targets": [
+        {
+         "refId": "A",
+         "expr": "max(ollama_models_installed)",
+         "legendFormat": "",
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         }
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "short"
+        },
+        "overrides": []
+       }
+      },
+      {
+       "id": 104,
+       "title": "Installed model size",
+       "type": "stat",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+       },
+       "gridPos": {
+        "x": 12,
+        "y": 30,
+        "w": 4,
+        "h": 4
+       },
+       "targets": [
+        {
+         "refId": "A",
+         "expr": "sum(max by (model) (ollama_model_size_bytes))",
+         "legendFormat": "",
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         }
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "bytes"
+        },
+        "overrides": []
+       }
+      },
+      {
+       "id": 105,
+       "title": "Loaded model memory",
+       "type": "timeseries",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+       },
+       "gridPos": {
+        "x": 0,
+        "y": 34,
+        "w": 12,
+        "h": 8
+       },
+       "targets": [
+        {
+         "refId": "A",
+         "expr": "max by (model) (ollama_running_model_size_bytes)",
+         "legendFormat": "{{model}}",
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         }
+        },
+        {
+         "refId": "B",
+         "expr": "max by (model) (ollama_running_model_vram_bytes)",
+         "legendFormat": "{{model}} (GPU)",
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         }
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "bytes",
+         "custom": {
+          "fillOpacity": 15,
+          "lineWidth": 1
+         }
+        },
+        "overrides": []
+       },
+       "options": {
+        "legend": {
+         "displayMode": "list",
+         "placement": "bottom"
+        },
+        "tooltip": {
+         "mode": "multi"
+        }
+       }
+      },
+      {
+       "id": 106,
+       "title": "Loaded models, detail",
+       "type": "timeseries",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+       },
+       "gridPos": {
+        "x": 12,
+        "y": 34,
+        "w": 12,
+        "h": 8
+       },
+       "targets": [
+        {
+         "refId": "A",
+         "expr": "max by (model) (ollama_running_model_context_length)",
+         "legendFormat": "{{model}} context",
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         }
+        },
+        {
+         "refId": "B",
+         "expr": "max by (model) (ollama_running_model_expires_timestamp_seconds) - time()",
+         "legendFormat": "{{model}} unloads in (s)",
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         }
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "short",
+         "custom": {
+          "fillOpacity": 15,
+          "lineWidth": 1
+         }
+        },
+        "overrides": []
+       },
+       "options": {
+        "legend": {
+         "displayMode": "list",
+         "placement": "bottom"
+        },
+        "tooltip": {
+         "mode": "multi"
+        }
+       }
+      },
+      {
+       "id": 121,
+       "type": "row",
+       "title": "GPU (Jetson Orin)",
+       "gridPos": {
+        "x": 0,
+        "y": 42,
+        "w": 24,
+        "h": 1
+       },
+       "collapsed": false,
+       "panels": []
+      },
+      {
+       "id": 107,
+       "title": "GPU utilisation",
+       "type": "timeseries",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+       },
+       "gridPos": {
+        "x": 0,
+        "y": 43,
+        "w": 8,
+        "h": 8
+       },
+       "targets": [
+        {
+         "refId": "A",
+         "expr": "max(jetson_gpu_load_ratio)",
+         "legendFormat": "load",
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         }
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "percentunit",
+         "custom": {
+          "fillOpacity": 15,
+          "lineWidth": 1
+         },
+         "min": 0,
+         "max": 1
+        },
+        "overrides": []
+       },
+       "options": {
+        "legend": {
+         "displayMode": "list",
+         "placement": "bottom"
+        },
+        "tooltip": {
+         "mode": "multi"
+        }
+       }
+      },
+      {
+       "id": 108,
+       "title": "GPU clock",
+       "type": "timeseries",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+       },
+       "gridPos": {
+        "x": 8,
+        "y": 43,
+        "w": 8,
+        "h": 8
+       },
+       "targets": [
+        {
+         "refId": "A",
+         "expr": "max(jetson_gpu_frequency_hertz)",
+         "legendFormat": "current",
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         }
+        },
+        {
+         "refId": "B",
+         "expr": "max(jetson_gpu_max_frequency_hertz)",
+         "legendFormat": "max",
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         }
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "hertz",
+         "custom": {
+          "fillOpacity": 15,
+          "lineWidth": 1
+         }
+        },
+        "overrides": []
+       },
+       "options": {
+        "legend": {
+         "displayMode": "list",
+         "placement": "bottom"
+        },
+        "tooltip": {
+         "mode": "multi"
+        }
+       }
+      },
+      {
+       "id": 109,
+       "title": "Power rails",
+       "type": "timeseries",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+       },
+       "gridPos": {
+        "x": 16,
+        "y": 43,
+        "w": 8,
+        "h": 8
+       },
+       "targets": [
+        {
+         "refId": "A",
+         "expr": "max by (rail) (jetson_power_rail_watts)",
+         "legendFormat": "{{rail}}",
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         }
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "watt",
+         "custom": {
+          "fillOpacity": 15,
+          "lineWidth": 1
+         }
+        },
+        "overrides": []
+       },
+       "options": {
+        "legend": {
+         "displayMode": "list",
+         "placement": "bottom"
+        },
+        "tooltip": {
+         "mode": "multi"
+        }
+       }
+      },
+      {
+       "id": 110,
+       "title": "Thermal zones",
+       "type": "timeseries",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+       },
+       "gridPos": {
+        "x": 0,
+        "y": 51,
+        "w": 12,
+        "h": 8
+       },
+       "targets": [
+        {
+         "refId": "A",
+         "expr": "max by (zone) (jetson_thermal_zone_celsius)",
+         "legendFormat": "{{zone}}",
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         }
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "celsius",
+         "custom": {
+          "fillOpacity": 15,
+          "lineWidth": 1
+         }
+        },
+        "overrides": []
+       },
+       "options": {
+        "legend": {
+         "displayMode": "list",
+         "placement": "bottom"
+        },
+        "tooltip": {
+         "mode": "multi"
+        }
+       }
+      },
+      {
+       "id": 111,
+       "title": "Model loads vs GPU activity",
+       "type": "timeseries",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+       },
+       "gridPos": {
+        "x": 12,
+        "y": 51,
+        "w": 12,
+        "h": 8
+       },
+       "targets": [
+        {
+         "refId": "A",
+         "expr": "max(jetson_gpu_load_ratio)",
+         "legendFormat": "GPU load",
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         }
+        },
+        {
+         "refId": "B",
+         "expr": "max(ollama_running_models)/4",
+         "legendFormat": "loaded models (scaled)",
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         }
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "percentunit",
+         "custom": {
+          "fillOpacity": 15,
+          "lineWidth": 1
+         }
+        },
+        "overrides": []
+       },
+       "options": {
+        "legend": {
+         "displayMode": "list",
+         "placement": "bottom"
+        },
+        "tooltip": {
+         "mode": "multi"
+        }
+       }
+      },
+      {
+       "id": 400,
+       "type": "row",
+       "title": "Last request",
+       "gridPos": {
+        "x": 0,
+        "y": 59,
+        "w": 24,
+        "h": 1
+       },
+       "collapsed": false,
+       "panels": []
+      },
+      {
+       "id": 401,
+       "title": "Last generation tokens/sec",
+       "type": "stat",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+       },
+       "gridPos": {
+        "x": 0,
+        "y": 60,
+        "w": 5,
+        "h": 8
+       },
+       "targets": [
+        {
+         "refId": "A",
+         "expr": "max by (model) (ollama_proxy_last_generation_tokens_per_second)",
+         "legendFormat": "{{model}}",
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         }
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "short",
+         "decimals": 1,
+         "color": {
+          "mode": "fixed",
+          "fixedColor": "blue"
+         },
+         "thresholds": {
+          "mode": "absolute",
+          "steps": [
+           {
+            "color": "blue",
+            "value": null
+           }
+          ]
+         }
+        },
+        "overrides": []
+       },
+       "options": {
+        "reduceOptions": {
+         "calcs": [
+          "lastNotNull"
+         ]
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value_and_name"
+       }
+      },
+      {
+       "id": 402,
+       "title": "Last prompt tokens/sec",
+       "type": "stat",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+       },
+       "gridPos": {
+        "x": 5,
+        "y": 60,
+        "w": 4,
+        "h": 8
+       },
+       "targets": [
+        {
+         "refId": "A",
+         "expr": "max by (model) (ollama_proxy_last_prompt_tokens_per_second)",
+         "legendFormat": "{{model}}",
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         }
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "short",
+         "decimals": 1,
+         "color": {
+          "mode": "fixed",
+          "fixedColor": "blue"
+         },
+         "thresholds": {
+          "mode": "absolute",
+          "steps": [
+           {
+            "color": "blue",
+            "value": null
+           }
+          ]
+         }
+        },
+        "overrides": []
+       },
+       "options": {
+        "reduceOptions": {
+         "calcs": [
+          "lastNotNull"
+         ]
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value_and_name"
+       }
+      },
+      {
+       "id": 403,
+       "title": "Last request",
+       "type": "stat",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+       },
+       "gridPos": {
+        "x": 9,
+        "y": 60,
+        "w": 3,
+        "h": 8
+       },
+       "targets": [
+        {
+         "refId": "A",
+         "expr": "time() - max by (model) (ollama_proxy_last_request_timestamp_seconds)",
+         "legendFormat": "{{model}}",
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         }
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "s",
+         "decimals": 1,
+         "color": {
+          "mode": "fixed",
+          "fixedColor": "blue"
+         },
+         "thresholds": {
+          "mode": "absolute",
+          "steps": [
+           {
+            "color": "blue",
+            "value": null
+           }
+          ]
+         }
+        },
+        "overrides": []
+       },
+       "options": {
+        "reduceOptions": {
+         "calcs": [
+          "lastNotNull"
+         ]
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value_and_name"
+       }
+      },
+      {
+       "id": 404,
+       "title": "Last request tokens/sec over time",
+       "type": "timeseries",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+       },
+       "gridPos": {
+        "x": 12,
+        "y": 60,
+        "w": 12,
+        "h": 8
+       },
+       "targets": [
+        {
+         "refId": "A",
+         "expr": "max by (model) (ollama_proxy_last_generation_tokens_per_second)",
+         "legendFormat": "{{model}}",
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         }
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "short",
+         "custom": {
+          "lineWidth": 1,
+          "fillOpacity": 5,
+          "lineInterpolation": "stepAfter",
+          "showPoints": "always",
+          "pointSize": 7,
+          "spanNulls": true
+         }
+        },
+        "overrides": []
+       },
+       "options": {
+        "legend": {
+         "displayMode": "list",
+         "placement": "bottom"
+        },
+        "tooltip": {
+         "mode": "multi"
+        }
+       }
+      },
+      {
+       "id": 210,
+       "type": "row",
+       "title": "Throughput (via ollama-proxy)",
+       "gridPos": {
+        "x": 0,
+        "y": 68,
+        "w": 24,
+        "h": 1
+       },
+       "collapsed": false,
+       "panels": []
+      },
+      {
+       "id": 201,
+       "title": "Generation tokens/sec (running avg)",
+       "type": "timeseries",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+       },
+       "gridPos": {
+        "x": 0,
+        "y": 69,
+        "w": 8,
+        "h": 8
+       },
+       "targets": [
+        {
+         "refId": "A",
+         "expr": "sum by (model) (ollama_proxy_generation_tokens_per_second_sum) / sum by (model) (ollama_proxy_generation_tokens_per_second_count)",
+         "legendFormat": "{{model}}",
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         }
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "short",
+         "custom": {
+          "fillOpacity": 10,
+          "lineWidth": 1,
+          "spanNulls": true,
+          "showPoints": "auto",
+          "pointSize": 6
+         }
+        },
+        "overrides": []
+       },
+       "options": {
+        "legend": {
+         "displayMode": "list",
+         "placement": "bottom"
+        },
+        "tooltip": {
+         "mode": "multi"
+        }
+       }
+      },
+      {
+       "id": 202,
+       "title": "Generation tokens/sec (p50 / p95, since proxy start)",
+       "type": "timeseries",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+       },
+       "gridPos": {
+        "x": 8,
+        "y": 69,
+        "w": 8,
+        "h": 8
+       },
+       "targets": [
+        {
+         "refId": "A",
+         "expr": "histogram_quantile(0.5, sum by (le,model) (ollama_proxy_generation_tokens_per_second_bucket))",
+         "legendFormat": "{{model}} p50",
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         }
+        },
+        {
+         "refId": "B",
+         "expr": "histogram_quantile(0.95, sum by (le,model) (ollama_proxy_generation_tokens_per_second_bucket))",
+         "legendFormat": "{{model}} p95",
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         }
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "short",
+         "custom": {
+          "fillOpacity": 10,
+          "lineWidth": 1,
+          "spanNulls": true,
+          "showPoints": "auto",
+          "pointSize": 6
+         }
+        },
+        "overrides": []
+       },
+       "options": {
+        "legend": {
+         "displayMode": "list",
+         "placement": "bottom"
+        },
+        "tooltip": {
+         "mode": "multi"
+        }
+       }
+      },
+      {
+       "id": 203,
+       "title": "Prompt processing tokens/sec (running avg)",
+       "type": "timeseries",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+       },
+       "gridPos": {
+        "x": 16,
+        "y": 69,
+        "w": 8,
+        "h": 8
+       },
+       "targets": [
+        {
+         "refId": "A",
+         "expr": "sum by (model) (ollama_proxy_prompt_tokens_per_second_sum) / sum by (model) (ollama_proxy_prompt_tokens_per_second_count)",
+         "legendFormat": "{{model}}",
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         }
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "short",
+         "custom": {
+          "fillOpacity": 10,
+          "lineWidth": 1,
+          "spanNulls": true,
+          "showPoints": "auto",
+          "pointSize": 6
+         }
+        },
+        "overrides": []
+       },
+       "options": {
+        "legend": {
+         "displayMode": "list",
+         "placement": "bottom"
+        },
+        "tooltip": {
+         "mode": "multi"
+        }
+       }
+      },
+      {
+       "id": 204,
+       "title": "Total tokens served",
+       "type": "timeseries",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+       },
+       "gridPos": {
+        "x": 0,
+        "y": 77,
+        "w": 8,
+        "h": 8
+       },
+       "targets": [
+        {
+         "refId": "A",
+         "expr": "sum by (model,type) (ollama_proxy_tokens_total)",
+         "legendFormat": "{{model}} {{type}}",
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         }
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "short",
+         "custom": {
+          "fillOpacity": 10,
+          "lineWidth": 1,
+          "spanNulls": true,
+          "showPoints": "auto",
+          "pointSize": 6
+         }
+        },
+        "overrides": []
+       },
+       "options": {
+        "legend": {
+         "displayMode": "list",
+         "placement": "bottom"
+        },
+        "tooltip": {
+         "mode": "multi"
+        }
+       }
+      },
+      {
+       "id": 205,
+       "title": "Total requests (and in flight)",
+       "type": "timeseries",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+       },
+       "gridPos": {
+        "x": 8,
+        "y": 77,
+        "w": 8,
+        "h": 8
+       },
+       "targets": [
+        {
+         "refId": "A",
+         "expr": "sum by (exported_endpoint,status) (ollama_proxy_requests_total)",
+         "legendFormat": "{{exported_endpoint}} {{status}}",
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         }
+        },
+        {
+         "refId": "B",
+         "expr": "ollama_proxy_inflight_requests",
+         "legendFormat": "in flight",
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         }
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "short",
+         "custom": {
+          "fillOpacity": 10,
+          "lineWidth": 1,
+          "spanNulls": true,
+          "showPoints": "auto",
+          "pointSize": 6
+         }
+        },
+        "overrides": []
+       },
+       "options": {
+        "legend": {
+         "displayMode": "list",
+         "placement": "bottom"
+        },
+        "tooltip": {
+         "mode": "multi"
+        }
+       }
+      },
+      {
+       "id": 206,
+       "title": "Latency p95 (since proxy start)",
+       "type": "timeseries",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+       },
+       "gridPos": {
+        "x": 16,
+        "y": 77,
+        "w": 8,
+        "h": 8
+       },
+       "targets": [
+        {
+         "refId": "A",
+         "expr": "histogram_quantile(0.95, sum by (le,model) (ollama_proxy_time_to_first_byte_seconds_bucket))",
+         "legendFormat": "{{model}} first byte",
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         }
+        },
+        {
+         "refId": "B",
+         "expr": "histogram_quantile(0.95, sum by (le,model) (ollama_proxy_request_duration_seconds_bucket))",
+         "legendFormat": "{{model}} total",
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         }
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "s",
+         "custom": {
+          "fillOpacity": 10,
+          "lineWidth": 1,
+          "spanNulls": true,
+          "showPoints": "auto",
+          "pointSize": 6
+         }
+        },
+        "overrides": []
+       },
+       "options": {
+        "legend": {
+         "displayMode": "list",
+         "placement": "bottom"
+        },
+        "tooltip": {
+         "mode": "multi"
+        }
+       }
+      },
+      {
+       "id": 207,
+       "title": "Model load time (running avg)",
+       "type": "timeseries",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+       },
+       "gridPos": {
+        "x": 0,
+        "y": 85,
+        "w": 12,
+        "h": 7
+       },
+       "targets": [
+        {
+         "refId": "A",
+         "expr": "sum by (model) (ollama_proxy_model_load_seconds_sum) / sum by (model) (ollama_proxy_model_load_seconds_count)",
+         "legendFormat": "{{model}}",
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         }
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "s",
+         "custom": {
+          "fillOpacity": 10,
+          "lineWidth": 1,
+          "spanNulls": true,
+          "showPoints": "auto",
+          "pointSize": 6
+         }
+        },
+        "overrides": []
+       },
+       "options": {
+        "legend": {
+         "displayMode": "list",
+         "placement": "bottom"
+        },
+        "tooltip": {
+         "mode": "multi"
+        }
+       }
+      },
+      {
+       "id": 220,
+       "type": "text",
+       "title": "Notes",
+       "gridPos": {
+        "x": 12,
+        "y": 85,
+        "w": 12,
+        "h": 7
+       },
+       "options": {
+        "mode": "markdown",
+        "content": "Throughput panels only see traffic that goes through `ollama-proxy` (service `ollama-proxy.ollama:11434`). Tokens/sec uses Ollama's own `eval_count` and `eval_duration`, so it excludes model load time. OpenAI-style `/v1` calls report tokens only when the response carries usage, and their rate is wall-clock based.\n\nPanels show running averages and quantiles since the proxy started, so a single request is visible. They reset if the proxy pod restarts."
+       }
+      }
+     ]
+    }
+kind: ConfigMap
+metadata:
+  labels:
+    grafana_dashboard: "1"
+  name: ollama-dashboard
+  namespace: monitoring

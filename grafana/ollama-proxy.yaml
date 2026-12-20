@@ -1,0 +1,253 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: ollama-backend
+  namespace: ollama
+spec:
+  selector: {name: ollama}
+  ports:
+    - {name: http, port: 11434, targetPort: http}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ollama-proxy-code
+  namespace: ollama
+data:
+  proxy.py: |
+    import http.client, json, os, threading, time
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    from urllib.parse import urlparse
+
+    UP = urlparse(os.environ.get("UPSTREAM", "http://ollama-backend.ollama.svc:11434"))
+    GEN = ("/api/generate", "/api/chat", "/api/embed", "/api/embeddings",
+           "/v1/chat/completions", "/v1/completions", "/v1/embeddings", "/v1/responses")
+    HOP = {"connection", "keep-alive", "transfer-encoding", "te", "trailer", "upgrade",
+           "proxy-authorization", "proxy-authenticate", "content-length"}
+    TPS = [1, 2, 5, 10, 15, 20, 30, 40, 60, 80, 120, 200, 400, 800]
+    SEC = [.1, .25, .5, 1, 2, 5, 10, 30, 60, 120, 300, 600]
+    lock = threading.Lock()
+    counters, hist, inflight = {}, {}, [0]
+    gauges = {}
+
+    def inc(name, labels, v=1):
+        with lock:
+            k = (name, tuple(sorted(labels.items())))
+            counters[k] = counters.get(k, 0) + v
+
+    def obs(name, buckets, labels, v):
+        with lock:
+            k = (name, tuple(sorted(labels.items())))
+            h = hist.setdefault(k, {"b": buckets, "c": [0] * len(buckets), "s": 0.0, "n": 0})
+            h["s"] += v
+            h["n"] += 1
+            for i, b in enumerate(buckets):
+                if v <= b:
+                    h["c"][i] += 1
+
+    def setg(name, labels, v):
+        with lock:
+            gauges[(name, tuple(sorted(labels.items())))] = v
+
+    def lab(d):
+        return ",".join(f'{k}="{str(v)}"' for k, v in d)
+
+    def render():
+        out = []
+        with lock:
+            seen = set()
+            for (n, l), v in sorted(counters.items()):
+                if n not in seen:
+                    out.append(f"# TYPE {n} counter"); seen.add(n)
+                out.append(f"{n}{{{lab(l)}}} {v}")
+            for (n, l), h in sorted(hist.items()):
+                if n not in seen:
+                    out.append(f"# TYPE {n} histogram"); seen.add(n)
+                for b, c in zip(h["b"], h["c"]):
+                    out.append(f'{n}_bucket{{{lab(l + (("le", b),))}}} {c}')
+                out.append(f'{n}_bucket{{{lab(l + (("le", "+Inf"),))}}} {h["n"]}')
+                out.append(f"{n}_sum{{{lab(l)}}} {h['s']}")
+                out.append(f"{n}_count{{{lab(l)}}} {h['n']}")
+            for (n, l), v in sorted(gauges.items()):
+                if n not in seen:
+                    out.append(f"# TYPE {n} gauge"); seen.add(n)
+                out.append(f"{n}{{{lab(l)}}} {v}")
+            out.append("# TYPE ollama_proxy_inflight_requests gauge")
+            out.append(f"ollama_proxy_inflight_requests {inflight[0]}")
+        return "\n".join(out) + "\n"
+
+    class Metrics(BaseHTTPRequestHandler):
+        def do_GET(self):
+            b = render().encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain; version=0.0.4")
+            self.end_headers()
+            self.wfile.write(b)
+        def log_message(self, *a): pass
+
+    class Proxy(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+        def log_message(self, *a): pass
+
+        def handle_any(self):
+            path = self.path.split("?")[0]
+            n = int(self.headers.get("Content-Length") or 0)
+            body = self.rfile.read(n) if n else b""
+            model = "unknown"
+            try:
+                model = json.loads(body).get("model") or model
+            except Exception:
+                pass
+            track = path in GEN
+            t0 = time.time()
+            if track:
+                with lock: inflight[0] += 1
+            status, first, stats, buf = 502, None, None, b""
+            try:
+                c = http.client.HTTPConnection(UP.hostname, UP.port, timeout=3600)
+                hdrs = {k: v for k, v in self.headers.items() if k.lower() not in HOP and k.lower() != "host"}
+                c.request(self.command, self.path, body=body or None, headers=hdrs)
+                r = c.getresponse()
+                status = r.status
+                self.send_response(r.status)
+                for k, v in r.getheaders():
+                    if k.lower() not in HOP:
+                        self.send_header(k, v)
+                self.send_header("Transfer-Encoding", "chunked")
+                self.end_headers()
+                while True:
+                    d = r.read1(65536)
+                    if not d:
+                        break
+                    if first is None:
+                        first = time.time() - t0
+                    self.wfile.write(b"%x\r\n%s\r\n" % (len(d), d))
+                    self.wfile.flush()
+                    if track:
+                        buf += d
+                        *lines, buf = buf.split(b"\n")
+                        if len(buf) > 16_000_000: buf = b""
+                        for ln in lines:
+                            s = self.parse(ln)
+                            if s: stats = s
+                if track:
+                    s = self.parse(buf)
+                    if s: stats = s
+                self.wfile.write(b"0\r\n\r\n")
+                c.close()
+            except Exception:
+                if first is None:
+                    try:
+                        self.send_response(502); self.send_header("Content-Length", "0"); self.end_headers()
+                    except Exception:
+                        pass
+            finally:
+                if track:
+                    dur = time.time() - t0
+                    with lock: inflight[0] -= 1
+                    m = (stats or {}).get("model") or model
+                    inc("ollama_proxy_requests_total", {"endpoint": path, "model": m, "status": status})
+                    obs("ollama_proxy_request_duration_seconds", SEC, {"endpoint": path, "model": m}, dur)
+                    if first is not None:
+                        obs("ollama_proxy_time_to_first_byte_seconds", SEC, {"endpoint": path, "model": m}, first)
+                    if stats:
+                        self.record(stats, m, path, dur)
+
+        def parse(self, ln):
+            ln = ln.strip()
+            if ln.startswith(b"data:"): ln = ln[5:].strip()
+            if not ln.startswith(b"{"): return None
+            try:
+                o = json.loads(ln)
+            except Exception:
+                return None
+            if o.get("done") is True:
+                return o
+            if isinstance(o.get("usage"), dict):
+                return {"model": o.get("model"), "usage": o["usage"]}
+            return None
+
+        def record(self, s, m, path, wall):
+            lb = {"model": m}
+            setg("ollama_proxy_last_request_timestamp_seconds", lb, time.time())
+            pe, ge = s.get("prompt_eval_count"), s.get("eval_count")
+            pd, gd = s.get("prompt_eval_duration"), s.get("eval_duration")
+            u = s.get("usage")
+            if u:
+                pe, ge = u.get("prompt_tokens"), u.get("completion_tokens")
+            if pe: inc("ollama_proxy_tokens_total", dict(lb, type="prompt"), pe)
+            if ge: inc("ollama_proxy_tokens_total", dict(lb, type="generated"), ge)
+            if ge and gd:
+                obs("ollama_proxy_generation_tokens_per_second", TPS, lb, ge / (gd / 1e9))
+                setg("ollama_proxy_last_generation_tokens_per_second", lb, ge / (gd / 1e9))
+            elif ge and u and wall > 0:
+                obs("ollama_proxy_generation_tokens_per_second", TPS, lb, ge / wall)
+                setg("ollama_proxy_last_generation_tokens_per_second", lb, ge / wall)
+            if pe and pd:
+                obs("ollama_proxy_prompt_tokens_per_second", TPS, lb, pe / (pd / 1e9))
+                setg("ollama_proxy_last_prompt_tokens_per_second", lb, pe / (pd / 1e9))
+            if s.get("load_duration"):
+                obs("ollama_proxy_model_load_seconds", SEC, lb, s["load_duration"] / 1e9)
+
+        do_GET = do_POST = do_PUT = do_DELETE = do_HEAD = handle_any
+
+    threading.Thread(target=lambda: ThreadingHTTPServer(("", 9878), Metrics).serve_forever(), daemon=True).start()
+    ThreadingHTTPServer(("", 11434), Proxy).serve_forever()
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ollama-proxy
+  namespace: ollama
+  labels: {app: ollama-proxy}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: ollama-proxy}
+  template:
+    metadata:
+      labels: {app: ollama-proxy}
+    spec:
+      containers:
+        - name: proxy
+          image: python:3.12-alpine
+          command: ["python", "-u", "/app/proxy.py"]
+          env:
+            - {name: UPSTREAM, value: "http://ollama-backend.ollama.svc:11434"}
+          ports:
+            - {name: http, containerPort: 11434}
+            - {name: metrics, containerPort: 9878}
+          readinessProbe:
+            tcpSocket: {port: http}
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {memory: 256Mi}
+          volumeMounts:
+            - {name: code, mountPath: /app}
+      volumes:
+        - name: code
+          configMap: {name: ollama-proxy-code}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ollama-proxy
+  namespace: ollama
+  labels: {app: ollama-proxy}
+spec:
+  selector: {app: ollama-proxy}
+  ports:
+    - {name: http, port: 11434, targetPort: http}
+    - {name: metrics, port: 9878, targetPort: metrics}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: ollama-proxy
+  namespace: ollama
+  labels: {release: prometeus-stack}
+spec:
+  selector:
+    matchLabels: {app: ollama-proxy}
+  endpoints:
+    - {port: metrics, interval: 15s}

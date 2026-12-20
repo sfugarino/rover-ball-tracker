@@ -1,0 +1,179 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ollama-exporter-code
+  namespace: ollama
+data:
+  exporter.py: |
+    import glob, json, os, time, urllib.request
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    
+    OLLAMA = os.environ.get("OLLAMA_URL", "http://ollama.ollama.svc:11434")
+    SYS = os.environ.get("SYS_ROOT", "/host-sys")
+    
+    def rd(path):
+        try:
+            with open(path) as f:
+                return f.read().strip()
+        except Exception:
+            return None
+    
+    def num(path, scale=1.0):
+        v = rd(path)
+        try:
+            return float(v) * scale
+        except Exception:
+            return None
+    
+    def get(path):
+        with urllib.request.urlopen(OLLAMA + path, timeout=4) as r:
+            return json.load(r)
+    
+    def esc(s):
+        return str(s).replace("\\", "\\\\").replace('"', '\\"')
+    
+    def collect():
+        out = []
+        def m(name, help_, typ="gauge"):
+            out.append(f"# HELP {name} {help_}")
+            out.append(f"# TYPE {name} {typ}")
+        def s(name, val, **lab):
+            if val is None:
+                return
+            l = ",".join(f'{k}="{esc(v)}"' for k, v in lab.items())
+            out.append(f"{name}{{{l}}} {val}" if l else f"{name} {val}")
+    
+        m("ollama_up", "1 if the Ollama API answered")
+        try:
+            ps = get("/api/ps").get("models", [])
+            tags = get("/api/tags").get("models", [])
+            s("ollama_up", 1)
+            m("ollama_models_installed", "Installed models")
+            s("ollama_models_installed", len(tags))
+            m("ollama_model_size_bytes", "Size on disk of an installed model")
+            for t in tags:
+                s("ollama_model_size_bytes", t.get("size", 0), model=t["name"])
+            m("ollama_running_models", "Models currently loaded in memory")
+            s("ollama_running_models", len(ps))
+            m("ollama_running_model_size_bytes", "Memory used by a loaded model")
+            m("ollama_running_model_vram_bytes", "GPU-resident part of a loaded model")
+            m("ollama_running_model_expires_timestamp_seconds", "When a loaded model will be unloaded")
+            m("ollama_running_model_context_length", "Context length of a loaded model")
+            for p in ps:
+                n = p.get("name") or p.get("model")
+                s("ollama_running_model_size_bytes", p.get("size", 0), model=n)
+                s("ollama_running_model_vram_bytes", p.get("size_vram", 0), model=n)
+                s("ollama_running_model_context_length", p.get("context_length", 0), model=n)
+                e = p.get("expires_at")
+                if e:
+                    try:
+                        from datetime import datetime
+                        s("ollama_running_model_expires_timestamp_seconds", datetime.fromisoformat(e.replace("Z", "+00:00")).timestamp(), model=n)
+                    except Exception:
+                        pass
+        except Exception:
+            s("ollama_up", 0)
+    
+        gpu = f"{SYS}/class/devfreq/17000000.gpu"
+        load = num(f"{SYS}/devices/platform/gpu.0/load", 0.001)
+        m("jetson_gpu_load_ratio", "GPU utilisation 0-1")
+        s("jetson_gpu_load_ratio", load)
+        m("jetson_gpu_frequency_hertz", "Current GPU clock")
+        s("jetson_gpu_frequency_hertz", num(f"{gpu}/cur_freq"))
+        m("jetson_gpu_max_frequency_hertz", "Maximum GPU clock")
+        s("jetson_gpu_max_frequency_hertz", num(f"{gpu}/max_freq"))
+    
+        m("jetson_thermal_zone_celsius", "Thermal zone temperature")
+        for z in sorted(glob.glob(f"{SYS}/class/thermal/thermal_zone*")):
+            s("jetson_thermal_zone_celsius", num(f"{z}/temp", 0.001), zone=rd(f"{z}/type"))
+    
+        m("jetson_power_rail_watts", "Power draw per INA3221 rail")
+        rails = []
+        for h in sorted(glob.glob(f"{SYS}/class/hwmon/hwmon*")):
+            if rd(f"{h}/name") != "ina3221":
+                continue
+            for i in range(1, 5):
+                label = rd(f"{h}/in{i}_label")
+                v = num(f"{h}/in{i}_input", 0.001)
+                c = num(f"{h}/curr{i}_input", 0.001)
+                if label and v is not None and c is not None:
+                    rails.append((label, v * c))
+        for label, w in rails:
+            s("jetson_power_rail_watts", round(w, 3), rail=label)
+        return "\n".join(out) + "\n"
+    
+    class H(BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self.path.startswith("/metrics"):
+                b = collect().encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "text/plain; version=0.0.4")
+                self.end_headers()
+                self.wfile.write(b)
+            else:
+                self.send_response(200); self.end_headers(); self.wfile.write(b"ok")
+        def log_message(self, *a):
+            pass
+    
+    HTTPServer(("", 9877), H).serve_forever()
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ollama-exporter
+  namespace: ollama
+  labels: {app: ollama-exporter}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: ollama-exporter}
+  template:
+    metadata:
+      labels: {app: ollama-exporter}
+    spec:
+      nodeSelector:
+        kubernetes.io/hostname: turing-six
+      tolerations:
+        - {key: nvidia.com/gpu, operator: Exists, effect: NoSchedule}
+      containers:
+        - name: exporter
+          image: python:3.12-alpine
+          command: ["python", "-u", "/app/exporter.py"]
+          env:
+            - {name: OLLAMA_URL, value: "http://ollama-backend.ollama.svc:11434"}
+          ports:
+            - {name: metrics, containerPort: 9877}
+          resources:
+            requests: {cpu: 20m, memory: 32Mi}
+            limits: {memory: 128Mi}
+          volumeMounts:
+            - {name: code, mountPath: /app}
+            - {name: sys, mountPath: /host-sys, readOnly: true}
+      volumes:
+        - name: code
+          configMap: {name: ollama-exporter-code}
+        - name: sys
+          hostPath: {path: /sys}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ollama-exporter
+  namespace: ollama
+  labels: {app: ollama-exporter}
+spec:
+  selector: {app: ollama-exporter}
+  ports:
+    - {name: metrics, port: 9877, targetPort: metrics}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: ollama-exporter
+  namespace: ollama
+  labels: {release: prometeus-stack}
+spec:
+  selector:
+    matchLabels: {app: ollama-exporter}
+  endpoints:
+    - {port: metrics, interval: 15s}
