@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/logo.svg" alt="Rover Ball Tracker" width="420">
+</p>
+
 # Rover Ball Tracker
 
 Autonomous ROS2 application that locates and approaches a soccer ball using an Intel RealSense depth camera and an ArduRover flight controller via MAVROS.

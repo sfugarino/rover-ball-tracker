@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="10 56 610 144" role="img" aria-labelledby="t d">
+  <title id="t">Rover Ball Tracker</title>
+  <desc id="d">A small rover facing a soccer ball inside a detection reticle.</desc>
+
+  <!-- ground line -->
+  <path d="M20 176 H200" stroke="#2f3b4a" stroke-width="4" stroke-linecap="round"/>
+
+  <!-- rover: body, camera mast, wheels -->
+  <g>
+    <rect x="34" y="124" width="92" height="34" rx="9" fill="#2f3b4a"/>
+    <rect x="62" y="104" width="38" height="24" rx="6" fill="#3d4c5f"/>
+    <!-- camera -->
+    <rect x="86" y="108" width="20" height="14" rx="3" fill="#18d1a4"/>
+    <circle cx="106" cy="115" r="4" fill="#0d1620"/>
+    <circle cx="106" cy="115" r="1.6" fill="#18d1a4"/>
+    <!-- wheels -->
+    <circle cx="54" cy="160" r="15" fill="#18222e"/>
+    <circle cx="54" cy="160" r="6" fill="#8a97a8"/>
+    <circle cx="108" cy="160" r="15" fill="#18222e"/>
+    <circle cx="108" cy="160" r="6" fill="#8a97a8"/>
+  </g>
+
+  <!-- vision cone from camera to ball -->
+  <path d="M110 115 L148 128 L148 164 Z" fill="#18d1a4" opacity="0.16"/>
+
+  <!-- ball -->
+  <g>
+    <circle cx="188" cy="146" r="30" fill="#ffffff" stroke="#2f3b4a" stroke-width="4"/>
+    <polygon points="188,132 200,141 195.5,155 180.5,155 176,141" fill="#2f3b4a"/>
+    <path d="M188 132 V120 M200 141 L211 137 M195.5 155 L203 166 M180.5 155 L173 166 M176 141 L165 137"
+          stroke="#2f3b4a" stroke-width="3" stroke-linecap="round"/>
+  </g>
+
+  <!-- detection reticle corners around ball -->
+  <g stroke="#18d1a4" stroke-width="5" stroke-linecap="round" fill="none">
+    <path d="M148 126 V110 H164"/>
+    <path d="M212 110 H228 V126"/>
+    <path d="M228 166 V182 H212"/>
+    <path d="M164 182 H148 V166"/>
+  </g>
+
+  <!-- wordmark -->
+  <text x="262" y="112" textLength="330" font-family="Inter, 'Segoe UI', Helvetica, Arial, sans-serif"
+        font-size="52" font-weight="700" fill="#2f3b4a">Rover Ball</text>
+  <text x="262" y="164" textLength="330" font-family="Inter, 'Segoe UI', Helvetica, Arial, sans-serif"
+        font-size="52" font-weight="700" fill="#18d1a4">Tracker</text>
+</svg>
