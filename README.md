@@ -34,8 +34,10 @@ rover_ball_tracker/
 ├── launch/
 │   └── ball_tracker.launch.py
 └── rover_ball_tracker/
-    ├── ball_detector_node.py         RealSense → ball 3D position
-    └── rover_controller_node.py      State machine + MAVROS interface
+    ├── ball_detector_node.py         RealSense → ball 3D position (HSV colour detector)
+    ├── rover_controller_node.py      State machine + MAVROS interface
+    ├── ml/                           YOLO/ONNX model detector (+ README)
+    └── tf_model/                     TensorFlow model detector (+ README)
 ```
 
 ## Installation
@@ -118,6 +120,13 @@ ros2 launch rover_ball_tracker ball_tracker.launch.py \
   params_file:=/path/to/my_params.yaml
 ```
 
+To choose the ball detector (see [Detector Options](#detector-options)):
+```bash
+ros2 launch rover_ball_tracker ball_tracker.launch.py detector:=hsv     # default
+ros2 launch rover_ball_tracker ball_tracker.launch.py detector:=model   # YOLO / ONNX
+ros2 launch rover_ball_tracker ball_tracker.launch.py detector:=tf      # TensorFlow
+```
+
 ## ROS2 Interface
 
 ### Topics
@@ -169,9 +178,37 @@ ros2 launch rover_ball_tracker ball_tracker.launch.py \
   Any state: RC switch LOW (mode ≠ GUIDED or disarmed) → IDLE + stop
 ```
 
+## Detector Options
+
+Three interchangeable detectors are available. All run as the node `ball_detector`
+and publish the same topics, so the rover controller is unaffected by the choice.
+Select one with the `detector` launch argument. **Run only one at a time.**
+
+| `detector:=` | Method | Extra dependency | Model needed | Docs |
+|---|---|---|---|---|
+| `hsv` (default) | HSV colour threshold + circularity filter | none | no | [Ball Detection Tuning](#ball-detection-tuning) |
+| `model` | YOLOv8/YOLOv5 ONNX via OpenCV `cv2.dnn` | none (uses OpenCV) | `.onnx` file | [rover_ball_tracker/ml/README.md](rover_ball_tracker/ml/README.md) |
+| `tf` | TensorFlow 2 object-detection SavedModel | `pip install tensorflow` | SavedModel dir | [rover_ball_tracker/tf_model/README.md](rover_ball_tracker/tf_model/README.md) |
+
+- **`hsv`** is fast and needs no setup, but is sensitive to lighting, glare and
+  white backgrounds. Best for a quick start or a distinctly coloured ball.
+- **`model`** is far more robust to lighting and backgrounds and is light on
+  dependencies. Set `model_path` in `config/params.yaml`.
+- **`tf`** suits an existing TensorFlow model or the TF Object Detection API
+  workflow, at the cost of a heavy install. Set `tf_model_dir` in
+  `config/params.yaml`.
+
+The `model` and `tf` detectors reuse the HSV detector's depth handling and the
+common parameters (`min/max_ball_radius_px`, `min/max_depth_m`,
+`max_depth_sync_s`, `publish_debug_image`); the `hsv_*` and `min_circularity`
+parameters are ignored by them. Note the default ball class differs: YOLO
+`ball_class_id: 32` (0-indexed) vs TensorFlow `tf_class_id: 37` (1-indexed).
+Neither model detector has been validated against a real model file yet — check
+`/ball_tracker/debug_image` before driving.
+
 ## Ball Detection Tuning
 
-Detection uses HSV colour thresholding. Adjust ranges in `config/params.yaml`:
+The default `hsv` detector uses HSV colour thresholding. Adjust ranges in `config/params.yaml`:
 
 ```yaml
 # White ball (default)
