@@ -122,28 +122,6 @@ class MavState:
         self.armed = False
 
 
-class _ParamValue:
-    def __init__(self, integer=0, real=0.0):
-        self.integer = integer
-        self.real = real
-
-
-class ParamGetResponse:
-    def __init__(self, success=True, value=None):
-        self.success = success
-        self.value = value if value is not None else _ParamValue()
-
-
-class ParamGetRequest:
-    def __init__(self):
-        self.param_id = ''
-
-
-class ParamGet:
-    Request = ParamGetRequest
-    Response = ParamGetResponse
-
-
 class ReliabilityPolicy:
     BEST_EFFORT = 1
     RELIABLE = 2
@@ -274,6 +252,26 @@ class Node:
         pass
 
 
+class _Bag:
+    def __init__(self, **kwargs):
+        self.__dict__.update(kwargs)
+
+
+class ParameterType:
+    PARAMETER_NOT_SET = 0
+    PARAMETER_INTEGER = 2
+    PARAMETER_DOUBLE = 3
+    PARAMETER_STRING = 4
+
+
+class GetParameters:
+    Request = _Bag
+
+
+class SetParameters:
+    Request = _Bag
+
+
 def install():
     rclpy_mod = _module('rclpy')
     rclpy_mod.init = lambda args=None: None
@@ -312,14 +310,21 @@ def install():
     std_msg_mod.String = String
     std_mod.msg = std_msg_mod
 
+    rcl_msg_mod = _module('rcl_interfaces.msg')
+    rcl_msg_mod.Parameter = _Bag
+    rcl_msg_mod.ParameterValue = _Bag
+    rcl_msg_mod.ParameterType = ParameterType
+    rcl_srv_mod = _module('rcl_interfaces.srv')
+    rcl_srv_mod.SetParameters = SetParameters
+    rcl_srv_mod.GetParameters = GetParameters
+    rcl_mod = _module('rcl_interfaces')
+    rcl_mod.msg = rcl_msg_mod
+    rcl_mod.srv = rcl_srv_mod
+
     mavros_mod = _module('mavros_msgs')
     mavros_msg_mod = _module('mavros_msgs.msg')
     mavros_msg_mod.State = MavState
     mavros_mod.msg = mavros_msg_mod
-
-    mavros_srv_mod = _module('mavros_msgs.srv')
-    mavros_srv_mod.ParamGet = ParamGet
-    mavros_mod.srv = mavros_srv_mod
 
 
 install()

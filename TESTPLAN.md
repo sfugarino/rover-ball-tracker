@@ -80,8 +80,12 @@ python3 -m pytest tests/test_ball_detector.py -v
 | U2.17 | Default `scan_timeout_s` | > `scan_rotation_rad / scan_angular_speed` |
 | U2.18 | `connected=False` while activated | → ERROR; `cmd_vel` zero |
 | U2.19 | Stale pose (> 3× `pose_timeout_s`) during GEOFENCE_SEARCH | → ERROR |
-| U2.20 | Mode changes to HOLD while in ERROR | → IDLE |
-| U2.21 | Node `main()` exits | Final zero-velocity setpoint published |
+| U2.20 | Search waypoints exhausted or empty, still activated | → NOT_FOUND and stays there |
+| U2.21 | No detector message yet | Stays IDLE, zero velocity |
+| U2.22 | Detector silent > `detector_timeout_s` while moving | → ERROR |
+| U2.23 | `mav_frame` not yet accepted, rejected or unanswered | Stays IDLE; request retried |
+| U2.24 | Mode changes to HOLD while in ERROR | → IDLE |
+| U2.25 | Node `main()` exits | Final zero-velocity setpoint published |
 
 ---
 
@@ -149,7 +153,7 @@ python3 -m pytest tests/test_ball_detector.py -v
 | U9.4 | Wrong class / confidence below threshold | Filtered; `class_id=-1` accepts any class |
 | U9.5 | Overlapping duplicates | NMS keeps best; results sorted by confidence |
 | U9.6 | `ball_class_id` ≥ model class count; unknown `model_format` | `ValueError` |
-| U9.7 | Empty `model_path` | `_detect_ball` → no ball; error logged |
+| U9.7 | Empty `model_path` | Error logged; nothing published, so the controller stays in IDLE |
 | U9.8 | Non-existent `model_path` | `FileNotFoundError` at load |
 | U9.9 | Detection outside `min/max_ball_radius_px` | Skipped; falls through to next-best valid detection |
 
@@ -193,7 +197,7 @@ Run with ROS2 active. Use `ros2 bag` recordings or mock publishers to supply inp
 
 ### 2.2 Rover Controller — State Transitions
 
-Use mock publishers for `/mavros/state`, `/ball_tracker/ball_detected`, `/ball_tracker/ball_position`, and `/mavros/local_position/pose`. Mock the `/mavros/param/get` service.
+Use mock publishers for `/mavros/state`, `/ball_tracker/ball_detected`, `/ball_tracker/ball_position`, and `/mavros/local_position/pose`. Mock the `/mavros/param/get_parameters` service and `/mavros/setpoint_velocity/set_parameters`, and keep publishing `ball_detected` (True or False) at frame rate, or the controller will not start or will enter ERROR.
 
 | ID | Procedure | Expected state sequence |
 |---|---|---|
@@ -205,7 +209,7 @@ Use mock publishers for `/mavros/state`, `/ball_tracker/ball_detected`, `/ball_t
 | I2.6 | Change `state.mode` to HOLD at any active state | Any → IDLE; stop command sent |
 | I2.7 | Change `state.armed` to False at any active state | Any → IDLE; stop command sent |
 | I2.8 | While GEOFENCE_SEARCH, publish `ball_detected=True` | GEOFENCE_SEARCH → APPROACHING |
-| I2.9 | While GEOFENCE_SEARCH, advance through all waypoints | GEOFENCE_SEARCH → IDLE |
+| I2.9 | While GEOFENCE_SEARCH, advance through all waypoints | GEOFENCE_SEARCH → NOT_FOUND |
 | I2.10 | Set `/mavros/state.connected=False` while activated | Any → ERROR; `cmd_vel` zero; stays ERROR until deactivated |
 | I2.11 | Stop publishing `/mavros/state` for > `mav_state_timeout_s` while activated | → ERROR |
 | I2.12 | Stop publishing pose during GEOFENCE_SEARCH for > 3 s | → ERROR |
@@ -216,7 +220,7 @@ Use mock publishers for `/mavros/state`, `/ball_tracker/ball_detected`, `/ball_t
 
 ### 2.3 Geofence Retrieval — Async Param Fetch
 
-Mock `/mavros/param/get` to return controlled responses.
+Mock `/mavros/param/get_parameters` to return controlled responses.
 
 | ID | Mock response | Expected behaviour |
 |---|---|---|
@@ -254,8 +258,8 @@ Uses ArduRover SITL (Software In The Loop) in place of real hardware. Requires M
 # Start ArduRover SITL
 sim_vehicle.py -v Rover --console --map
 
-# Connect MAVROS to SITL
-ros2 launch mavros apm.launch fcu_url:=udp://:14550@localhost:14555
+# Connect MAVROS to SITL (launch with namespace:=mavros)
+ros2 launch mavros apm.launch namespace:=mavros fcu_url:=udp://:14550@localhost:14555
 ```
 
 ### 3.1 Activation Handshake
@@ -298,7 +302,7 @@ ros2 launch mavros apm.launch fcu_url:=udp://:14550@localhost:14555
 |---|---|---|
 | H4.1 | Activate; let scan timeout expire; observe SITL position | Rover traces lawnmower pattern; position stays within fence bounds |
 | H4.2 | Inject ball detection mid-search | Rover breaks from search path; transitions to APPROACHING |
-| H4.3 | Let search exhaust all waypoints | Controller transitions to IDLE; rover stops |
+| H4.3 | Let search exhaust all waypoints | Controller transitions to NOT_FOUND; rover stays stopped until HOLD |
 | H4.4 | Circle fence (`FENCE_RADIUS=20`): trace the full search | Rover stays within `radius − geofence_margin_m` of home; SITL fence never breached |
 | H4.5 | Scan with SITL heading telemetry | Scan ends after ≈ 2π rad actually swept (check logged "°  swept"), not after a fixed time |
 | H4.6 | Kill MAVROS (or SITL) mid-search | Controller → ERROR; `cmd_vel` zero |

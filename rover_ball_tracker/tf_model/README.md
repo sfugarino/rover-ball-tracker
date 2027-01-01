@@ -91,7 +91,7 @@ All parameters of the HSV detector still apply (topics, `min/max_ball_radius_px`
 
 | Parameter | Default | Description |
 |---|---|---|
-| `tf_model_dir` | `""` | SavedModel directory. **Required.** Empty → node logs an error and reports no ball; a missing directory raises at startup; missing TensorFlow raises with install instructions. |
+| `tf_model_dir` | `""` | SavedModel directory. **Required.** Empty → node logs an error and publishes nothing, so the rover will not start; a missing directory raises at startup; missing TensorFlow raises with install instructions. |
 | `tf_class_id` | `37` | Class to track (COCO `sports ball`, 1-indexed). `-1` = any class. |
 | `tf_score_threshold` | `0.40` | Minimum confidence. Lower → more detections, more false positives. |
 | `tf_input_size` | `0` | `0` = send the camera frame unchanged (OD-API models resize internally). `>0` = resize to a square of this size first, which can save time on large frames. |

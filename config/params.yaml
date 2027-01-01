@@ -75,15 +75,16 @@ rover_controller:
 
     # ── Geofence search ──────────────────────────────────────────────────
     # At startup the node reads FENCE_ENABLE / FENCE_TYPE / FENCE_RADIUS from
-    # the ArduRover flight controller via /mavros/param/get.
+    # the ArduRover flight controller via /mavros/param/get_parameters.
     # For a circle fence (FENCE_TYPE bit 1 set) the radius becomes the ±N/S/E/W
     # bounds below automatically.
     # These values are ONLY used as a fallback when:
-    #   - the param service is unavailable
+    #   - MAVROS gives no values within fence_fetch_timeout_s
     #   - FENCE_ENABLE = 0
     #   - the fence type is not a circle (polygon fences require extra handling)
     # Rectangle defined as local ENU offsets (metres) from the arming position.
     # x = East, y = North.
+    fence_fetch_timeout_s:     30.0
     geofence_north_m:          10.0
     geofence_east_m:           10.0
     geofence_south_m:         -10.0
@@ -100,9 +101,10 @@ rover_controller:
     camera_mount_pitch_rad: 0.0      # + = camera tilted down
 
     # ── Output / fault detection ─────────────────────────────────────────
-    # MAVROS ignores the frame_id on this topic.  For body-relative commands
-    # set the MAVROS setpoint_velocity plugin param  mav_frame: BODY_NED.
+    # MAVROS ignores the frame_id on this topic.  The controller sets the MAVROS
+    # setpoint_velocity param  mav_frame: BODY_NED  itself before driving.
     cmd_vel_topic:       "/mavros/setpoint_velocity/cmd_vel"
+    detector_timeout_s:  2.0         # detector silent this long → ERROR (must exceed one frame's inference time)
     pose_timeout_s:      1.0         # local pose older than this is "stale"
     mav_state_timeout_s: 5.0         # /mavros/state silent this long → ERROR
 

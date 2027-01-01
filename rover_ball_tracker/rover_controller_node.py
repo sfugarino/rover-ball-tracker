@@ -8,6 +8,7 @@ SCANNING        Rotating slowly to sweep for the ball.
 APPROACHING     Ball visible; driving toward it.
 GEOFENCE_SEARCH Ball not found after full rotation; lawnmower search.
 ARRIVED         Within stop distance of ball.
+NOT_FOUND       Search finished without finding the ball; stopped.
 ERROR           Unrecoverable fault; stopped.
 
 Activation via MAVLink
@@ -23,16 +24,22 @@ transmitter.  This node never arms the rover or sets modes autonomously.
 
 Geofence retrieval
 ------------------
-On first MAVROS connection the node fetches ArduRover fence parameters:
-  FENCE_ENABLE → FENCE_TYPE → FENCE_RADIUS  (circle fence, the common case)
+On first activation the node reads FENCE_ENABLE, FENCE_TYPE, FENCE_RADIUS and FENCE_MARGIN
+(circle fence, the common case) from /mavros/param/get_parameters.
 The retrieved radius is used as the ±N/S/E/W bounds for the lawnmower search.
-If the fetch fails (service unavailable, fence disabled, non-circle type) the
-node falls back silently to the values in params.yaml.
+It retries until MAVROS has the values.  If the fence is disabled or not a
+circle, or nothing arrives within fence_fetch_timeout_s, the node uses the
+values in params.yaml and logs that it did.
 
 MAVROS interaction
 ------------------
 Velocity setpoints are published to /mavros/setpoint_velocity/cmd_vel at a
 fixed rate (default 10 Hz).
+
+The velocities are body-relative, so before driving this node sets the MAVROS
+setpoint_velocity parameter ``mav_frame`` to BODY_NED (the MAVROS default,
+LOCAL_NED, would read "forward" as East).  It stays in IDLE until MAVROS
+confirms the change, and until the ball detector is publishing.
 """
 
 import math
@@ -42,7 +49,8 @@ from typing import Optional
 import rclpy
 from geometry_msgs.msg import PoseStamped, PointStamped, TwistStamped
 from mavros_msgs.msg import State as MavState
-from mavros_msgs.srv import ParamGet
+from rcl_interfaces.msg import Parameter, ParameterType, ParameterValue
+from rcl_interfaces.srv import GetParameters, SetParameters
 from rclpy.node import Node
 from rclpy.qos import HistoryPolicy, QoSProfile, ReliabilityPolicy
 from std_msgs.msg import Bool, String
@@ -55,6 +63,7 @@ class State(Enum):
     GEOFENCE_SEARCH = auto()
     ARRIVED = auto()
     ERROR = auto()
+    NOT_FOUND = auto()
 
 
 _SENSOR_QOS = QoSProfile(
@@ -102,6 +111,9 @@ class RoverControllerNode(Node):
         # (and tracking error) stays inside the real fence.
         self.declare_parameter('geofence_margin_m', 1.0)
 
+        # How long to wait for the FC's fence before using the config values.
+        self.declare_parameter('fence_fetch_timeout_s', 30.0)
+
         # Camera mounting relative to base_link (FLU: x forward, y left).
         # pitch > 0 = camera tilted down, yaw > 0 = camera turned left (CCW).
         self.declare_parameter('camera_mount_x_m', 0.0)
@@ -115,6 +127,9 @@ class RoverControllerNode(Node):
         self.declare_parameter('cmd_vel_topic', '/mavros/setpoint_velocity/cmd_vel')
 
         # Fault detection (-> ERROR state while activated)
+        # The detector publishes ball_detected once per camera frame, so silence
+        # means the camera or detector is down.
+        self.declare_parameter('detector_timeout_s', 2.0)
         self.declare_parameter('pose_timeout_s', 1.0)
         self.declare_parameter('mav_state_timeout_s', 5.0)
 
@@ -134,6 +149,13 @@ class RoverControllerNode(Node):
         self._current_yaw_rad: float = 0.0
         self._mav_state_time_s: Optional[float] = None
         self._pose_time_s: Optional[float] = None
+        self._detector_time_s: Optional[float] = None
+
+        # MAVROS velocity frame: confirmed again after every activation.
+        self._frame_confirmed: bool = False
+        self._frame_future = None
+        self._frame_request_time_s: Optional[float] = None
+        self._waiting_reason: Optional[str] = None
 
         self._scan_start_time_s: Optional[float] = None
         self._scan_angle_rad: float = 0.0
@@ -144,12 +166,16 @@ class RoverControllerNode(Node):
         self._geofence_wp_index: int = 0
 
         # Active geofence bounds (ENU metres from home).  Populated by
-        # _start_fence_fetch(); overridden from params if FC fetch fails.
+        # _fetch_fence(); taken from params if the FC has no usable fence.
         self._fence_bounds: dict[str, float] = {}
         # Circle-fence radius from the FC (None for rectangle/config fence).
         self._fence_radius_m: Optional[float] = None
+        # ArduRover stops the rover this far inside its fence (FENCE_MARGIN).
+        self._fence_fc_margin_m: float = 0.0
         self._fence_initialized: bool = False
-        self._fence_fetching: bool = False
+        self._fence_future = None
+        self._fence_request_time_s: Optional[float] = None
+        self._fence_wait_start_s: Optional[float] = None
 
         # --- Subscriptions ---
         self.create_subscription(Bool, '/ball_tracker/ball_detected',
@@ -168,7 +194,11 @@ class RoverControllerNode(Node):
             String, '/ball_tracker/controller_state', 10)
 
         # --- MAVROS service clients ---
-        self._param_get_cli = self.create_client(ParamGet, '/mavros/param/get')
+        self._param_cli = self.create_client(
+            GetParameters, '/mavros/param/get_parameters')
+
+        self._frame_cli = self.create_client(
+            SetParameters, '/mavros/setpoint_velocity/set_parameters')
 
         # --- Control timer ---
         rate = self.get_parameter('cmd_vel_rate_hz').value
@@ -182,6 +212,7 @@ class RoverControllerNode(Node):
 
     def _ball_detected_cb(self, msg: Bool):
         self._ball_detected = msg.data
+        self._detector_time_s = self._now()
 
     def _ball_position_cb(self, msg: PointStamped):
         self._ball_position = msg
@@ -219,6 +250,11 @@ class RoverControllerNode(Node):
             if self._state is not State.IDLE:
                 self.get_logger().info('Deactivated — IDLE')
                 self._set_state(State.IDLE)
+            self._frame_confirmed = False
+            self._frame_future = None
+            self._waiting_reason = None
+            self._fence_future = None
+            self._fence_wait_start_s = None
             self._stop()
             return
 
@@ -234,6 +270,7 @@ class RoverControllerNode(Node):
             State.GEOFENCE_SEARCH: self._handle_geofence_search,
             State.ARRIVED:         self._handle_arrived,
             State.ERROR:           self._stop,
+            State.NOT_FOUND:       self._stop,
         }
         dispatch[self._state]()
 
@@ -244,16 +281,56 @@ class RoverControllerNode(Node):
     def _handle_idle(self):
         # _control_loop only reaches here when _is_activated() is True, meaning
         # the autopilot is armed and in the activation mode (GUIDED by default).
-        # Kick off a one-time geofence fetch from the FC as soon as we have comms.
-        if not self._fence_initialized and not self._fence_fetching:
-            self._start_fence_fetch()
-            return  # Wait for async fetch to complete
-
+        # The geofence is read from the FC once per run of this node.
         if not self._fence_initialized:
+            self._fetch_fence()
+        if not self._fence_initialized:
+            self._wait('the geofence from the flight controller')
+            return
+
+        if not self._frame_confirmed:
+            self._request_body_frame()
+            self._wait('MAVROS to accept mav_frame=BODY_NED')
+            return
+
+        if not self._detector_fresh():
+            self._wait('the ball detector')
             return
 
         self.get_logger().info('Activated + fence ready — starting rotation scan.')
         self._set_state(State.SCANNING)
+
+    def _wait(self, reason: str):
+        """Hold still in IDLE, logging each new reason once."""
+        if reason != self._waiting_reason:
+            self.get_logger().warn(f'Not starting: waiting for {reason}.')
+            self._waiting_reason = reason
+        self._stop()
+
+    def _request_body_frame(self):
+        """Ask MAVROS to read our setpoints as body-relative; retry until it does."""
+        now = self._now()
+        if (self._frame_future is not None
+                and now - self._frame_request_time_s < 2.0):
+            return
+        if not self._frame_cli.service_is_ready():
+            return
+        req = SetParameters.Request()
+        req.parameters = [Parameter(
+            name='mav_frame',
+            value=ParameterValue(type=ParameterType.PARAMETER_STRING,
+                                 string_value='BODY_NED'))]
+        self._frame_request_time_s = now
+        self._frame_future = self._frame_cli.call_async(req)
+        self._frame_future.add_done_callback(self._on_frame_set)
+
+    def _on_frame_set(self, future):
+        if future is not self._frame_future:
+            return      # reply to a request we have since abandoned
+        try:
+            self._frame_confirmed = bool(future.result().results[0].successful)
+        except Exception as exc:
+            self.get_logger().warn(f'Setting mav_frame failed: {exc}')
 
     def _handle_scanning(self):
         now = self._now()
@@ -328,8 +405,9 @@ class RoverControllerNode(Node):
 
     def _handle_geofence_search(self):
         if not self._geofence_waypoints:
-            self.get_logger().warn('No waypoints in geofence — returning to IDLE.')
-            self._set_state(State.IDLE)
+            self.get_logger().warn('No waypoints in geofence — stopping.')
+            self._set_state(State.NOT_FOUND)
+            self._stop()
             return
 
         if self._ball_valid():
@@ -338,8 +416,9 @@ class RoverControllerNode(Node):
             return
 
         if self._geofence_wp_index >= len(self._geofence_waypoints):
-            self.get_logger().info('Geofence exhausted without finding ball — IDLE.')
-            self._set_state(State.IDLE)
+            self.get_logger().info('Geofence exhausted without finding ball — stopping.')
+            self._set_state(State.NOT_FOUND)
+            self._stop()
             return
 
         if not self._pose_fresh():
@@ -384,98 +463,70 @@ class RoverControllerNode(Node):
     #  Geofence: fetch from flight controller                              #
     # ------------------------------------------------------------------ #
 
-    def _start_fence_fetch(self):
+    def _fetch_fence(self):
         """
-        Begin an async chain to read ArduRover fence params via MAVROS.
+        Ask MAVROS for the ArduRover fence params, retrying every 2 s.
 
-        Chain: FENCE_ENABLE → FENCE_TYPE → FENCE_RADIUS
-        Falls back to config values at any failure point.
-        Done-callbacks run in the executor thread — no locking needed.
+        MAVROS answers PARAMETER_NOT_SET until it has pulled the parameter
+        table from the FC, so an early reply is not the final word.
         """
-        if not self._param_get_cli.service_is_ready():
+        now = self._now()
+        if self._fence_wait_start_s is None:
+            self._fence_wait_start_s = now
+            self._fence_request_time_s = None
+        if now - self._fence_wait_start_s > self.get_parameter('fence_fetch_timeout_s').value:
             self.get_logger().warn(
-                'MAVROS param service not ready — using config file geofence.')
+                'No fence parameters from MAVROS — using config file geofence.')
             self._apply_config_geofence()
             return
-
-        self._fence_fetching = True
-        self.get_logger().info('Fetching geofence from ArduRover flight controller...')
-        req = ParamGet.Request()
-        req.param_id = 'FENCE_ENABLE'
-        future = self._param_get_cli.call_async(req)
-        future.add_done_callback(self._on_fence_enable)
-
-    def _on_fence_enable(self, future):
-        try:
-            result = future.result()
-            if not result.success or result.value.integer == 0:
-                self.get_logger().info(
-                    'FENCE_ENABLE=0 on FC — using config file geofence.')
-                self._apply_config_geofence()
-                return
-        except Exception as exc:
-            self.get_logger().warn(
-                f'FENCE_ENABLE fetch error: {exc} — using config file geofence.')
-            self._apply_config_geofence()
+        if (self._fence_request_time_s is not None
+                and now - self._fence_request_time_s < 2.0):
             return
+        if not self._param_cli.service_is_ready():
+            return
+        req = GetParameters.Request()
+        req.names = ['FENCE_ENABLE', 'FENCE_TYPE', 'FENCE_RADIUS',
+                     'FENCE_MARGIN']
+        self._fence_request_time_s = now
+        self._fence_future = self._param_cli.call_async(req)
+        self._fence_future.add_done_callback(self._on_fence_params)
 
-        req = ParamGet.Request()
-        req.param_id = 'FENCE_TYPE'
-        future = self._param_get_cli.call_async(req)
-        future.add_done_callback(self._on_fence_type)
-
-    def _on_fence_type(self, future):
+    def _on_fence_params(self, future):
         """
         ArduRover FENCE_TYPE bitmask:
           bit 0 (1) = max altitude   bit 1 (2) = circle   bit 2 (4) = polygon
-        We only handle circle fences here; polygon support requires the fence
-        mission protocol (MAV_MISSION_TYPE_FENCE) which varies by MAVROS version.
+        Only circle fences are handled; polygon support needs the fence mission
+        protocol (MAV_MISSION_TYPE_FENCE).
         """
+        if future is not self._fence_future:
+            return      # reply to a request we have since abandoned
         try:
-            result = future.result()
-            fence_type = int(result.value.integer) if result.success else 0
-        except Exception:
-            fence_type = 0
+            values = future.result().values
+        except Exception as exc:
+            self.get_logger().warn(f'Fence parameter read failed: {exc}')
+            return
+        if len(values) != 4 or any(
+                v.type == ParameterType.PARAMETER_NOT_SET for v in values):
+            return      # parameter table not pulled yet; retried
 
-        circle_enabled = bool(fence_type & 2)
-        if not circle_enabled:
+        enable, fence_type, radius, fc_margin = (
+            v.double_value if v.type == ParameterType.PARAMETER_DOUBLE
+            else v.integer_value for v in values)
+
+        if not enable or not int(fence_type) & 2 or radius <= 0:
             self.get_logger().info(
-                f'FC fence type={fence_type} (no circle) — using config file geofence.')
+                f'FC fence enable={int(enable)} type={int(fence_type)}: no active '
+                'circle fence — using config file geofence.')
             self._apply_config_geofence()
             return
 
-        req = ParamGet.Request()
-        req.param_id = 'FENCE_RADIUS'
-        future = self._param_get_cli.call_async(req)
-        future.add_done_callback(self._on_fence_radius)
-
-    def _on_fence_radius(self, future):
-        try:
-            result = future.result()
-            if result.success and result.value.real > 0.0:
-                r = float(result.value.real)
-                self._fence_radius_m = r
-                # Circle fence → symmetric bounding box in local ENU
-                self._fence_bounds = {
-                    'north':  r,
-                    'south': -r,
-                    'east':   r,
-                    'west':  -r,
-                }
-                self.get_logger().info(
-                    f'Geofence from FC: circle radius={r:.1f} m '
-                    f'(±{r:.1f} m N/S/E/W from home)')
-            else:
-                self.get_logger().warn(
-                    'FENCE_RADIUS fetch failed — using config file geofence.')
-                self._apply_config_geofence()
-        except Exception as exc:
-            self.get_logger().warn(
-                f'FENCE_RADIUS fetch error: {exc} — using config file geofence.')
-            self._apply_config_geofence()
-        finally:
-            self._fence_fetching = False
-            self._fence_initialized = True
+        r = float(radius)
+        self._fence_radius_m = r
+        self._fence_fc_margin_m = float(fc_margin)
+        # Circle fence → symmetric bounding box in local ENU
+        self._fence_bounds = {'north': r, 'south': -r, 'east': r, 'west': -r}
+        self._fence_initialized = True
+        self.get_logger().info(f'Geofence from FC: circle radius={r:.1f} m')
 
     def _apply_config_geofence(self):
         """Load geofence bounds from params.yaml (fallback path)."""
@@ -486,7 +537,6 @@ class RoverControllerNode(Node):
             'east':  self.get_parameter('geofence_east_m').value,
             'west':  self.get_parameter('geofence_west_m').value,
         }
-        self._fence_fetching = False
         self._fence_initialized = True
         self.get_logger().info(
             'Geofence from config: '
@@ -519,7 +569,11 @@ class RoverControllerNode(Node):
         # between lanes stay inside too.
         circle_r: Optional[float] = None
         if self._fence_radius_m is not None:
-            circle_r = self._fence_radius_m - self.get_parameter('geofence_margin_m').value
+            # Never plan inside the FC's own margin: it will not drive there,
+            # and the waypoint would never be reached.
+            circle_r = self._fence_radius_m - max(
+                self.get_parameter('geofence_margin_m').value,
+                self._fence_fc_margin_m)
             if circle_r <= 0.0:
                 self.get_logger().warn('Geofence margin >= radius — no search path.')
                 self._geofence_waypoints = []
@@ -585,6 +639,12 @@ class RoverControllerNode(Node):
             return False
         return self._now() - self._pose_time_s <= self.get_parameter('pose_timeout_s').value
 
+    def _detector_fresh(self) -> bool:
+        if self._detector_time_s is None:
+            return False
+        age = self._now() - self._detector_time_s
+        return age <= self.get_parameter('detector_timeout_s').value
+
     def _check_faults(self) -> Optional[str]:
         """Return a description of an active fault, or None."""
         s = self._mav_state
@@ -599,6 +659,9 @@ class RoverControllerNode(Node):
             if (self._pose_time_s is None
                     or self._now() - self._pose_time_s > limit):
                 return 'local position is missing/stale during geofence search'
+        moving = (State.SCANNING, State.APPROACHING, State.GEOFENCE_SEARCH)
+        if self._state in moving and not self._detector_fresh():
+            return 'ball detector is silent (camera or detector down)'
         return None
 
     def _ball_in_body(self, ball: PointStamped) -> tuple[float, float]:

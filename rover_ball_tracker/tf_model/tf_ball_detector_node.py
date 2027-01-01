@@ -77,7 +77,7 @@ class TfBallDetectorNode(BallDetectorNode):
         path = os.path.expanduser(self.get_parameter('tf_model_dir').value)
         if not path:
             self.get_logger().error(
-                "Parameter 'tf_model_dir' is empty — no detections will be produced. "
+                "Parameter 'tf_model_dir' is empty — the rover will not start. "
                 'Set it to a TF2 SavedModel directory (see tf_model/README.md).')
             return
         if not os.path.isdir(path):
@@ -121,6 +121,9 @@ class TfBallDetectorNode(BallDetectorNode):
         if n is not None:
             boxes, scores, classes = boxes[:n], scores[:n], classes[:n]
         return boxes, scores, classes
+
+    def _ready(self) -> bool:
+        return self._model is not None
 
     def _detect_ball(self, bgr: np.ndarray) -> tuple[bool, int, int, int]:
         """Return (detected, cx_px, cy_px, radius_px) from the model."""

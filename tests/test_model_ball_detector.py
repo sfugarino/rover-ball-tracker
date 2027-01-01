@@ -125,3 +125,8 @@ class TestNode:
         monkeypatch.setattr(node, '_infer', lambda bgr: (out, 1.0, 0, 80))
         detected, cx, cy, r = node._detect_ball(np.zeros((480, 640, 3), np.uint8))
         assert detected and cx == 400
+
+    def test_without_model_publishes_nothing(self, node):
+        node._intrinsics_ready = True
+        node._rgb_cb(object())
+        assert node._pub_detected.messages == []

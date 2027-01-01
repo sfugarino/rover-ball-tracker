@@ -81,3 +81,8 @@ class TestNode:
         seen = self.fake(node, monkeypatch, [[.4, .4, .6, .6]], [0.9], [37])
         node._detect_ball(IMG)
         assert seen['shape'] == (320, 320, 3)
+
+    def test_without_model_publishes_nothing(self, node):
+        node._intrinsics_ready = True
+        node._rgb_cb(object())
+        assert node._pub_detected.messages == []
