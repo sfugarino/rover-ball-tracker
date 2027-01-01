@@ -8,6 +8,16 @@
 
 # Rover Ball Tracker
 
+![ROS 2](https://img.shields.io/badge/ROS_2-Jazzy-22314E?logo=ros)
+![ArduRover](https://img.shields.io/badge/ArduPilot-ArduRover-red)
+![MAVROS](https://img.shields.io/badge/MAVLink-MAVROS-blue)
+![Intel RealSense](https://img.shields.io/badge/Intel-RealSense-0071C5?logo=intel)
+![OpenCV](https://img.shields.io/badge/OpenCV-ball_detection-5C3EE8?logo=opencv)
+![Python](https://img.shields.io/badge/Python-3-3776AB?logo=python&logoColor=white)
+![MIT license](https://img.shields.io/badge/License-MIT-green)
+
+**Tags:** `robotics` `ros2` `ardupilot` `ardurover` `mavros` `realsense` `computer-vision` `object-detection` `autonomous-rover` `skid-steer` `soccer-ball-tracking`
+
 Autonomous ROS2 application that locates and approaches a soccer ball using an Intel RealSense depth camera and an ArduRover flight controller via MAVROS.
 
 ## Overview
