@@ -7,6 +7,7 @@ Run the rover controller against a simulated skid-steer ArduRover, with no fligh
 | [`start.sh`](start.sh) | Starts ArduRover SITL (`rover-skid`), MAVLink on `tcp:127.0.0.1:5760` |
 | [`fence.parm`](fence.parm) | Fence settings: circle, 22 m radius, 2 m margin |
 | [`fake_ball.py`](fake_ball.py) | Stands in for the ball detector |
+| [`fetch_game.py`](fetch_game.py) | Plays fetch: a ball at a fixed spot that moves after each catch |
 
 ## Requirements
 
@@ -78,6 +79,21 @@ kill %1    # the fake ball
 
 Press Ctrl+C in the other terminals. The controller may print an `ExternalShutdownException` traceback as it exits; it is harmless.
 
+## Play fetch
+
+Start terminals 1–3 as above. Instead of the fake ball, run in terminal 4:
+
+```bash
+/usr/bin/python3 sim/fetch_game.py
+```
+
+When it says the simulator is found, switch to GUIDED and arm from another terminal (the two commands under [Drive it](#drive-it)). The rover looks for the ball, drives to it, and stops. The game prints your score, switches to HOLD, moves the ball and switches back to GUIDED.
+
+- **Stop it** by pressing Ctrl+C in the game's terminal first, then switching to HOLD and disarming. If you switch to HOLD while the game is between rounds, it can't tell that from its own HOLD and switches back to GUIDED.
+- **Hide the ball farther away** with `--ros-args -p max_jump_m:=15.0` (default 7). It is only seen within 8 m and 35° either side of straight ahead, so a far ball can start the search pattern, which takes a long time on a field this size.
+- **Watch on a map** by connecting a ground station to `tcp:127.0.0.1:5762`. It shows the rover, not the ball; the game prints where the ball is.
+- **Simulator only.** The game changes flight modes, so it does nothing unless the flight controller is SITL. It never arms the rover.
+
 ## Watch it
 
 ```bash
@@ -92,7 +108,7 @@ The controller's terminal also logs each state change and why it is waiting.
 - **The fake ball doesn't get closer.** It is always the distance you set, straight ahead. The rover keeps driving until you change it, or it reaches the fence and stops as `STALLED` or `ERROR`.
 - **To try the search pattern,** leave the distance at `0`. After a full turn the rover drives the lanes and ends in `NOT_FOUND`.
 - **After `ARRIVED`, `NOT_FOUND`, `STALLED` or `ERROR`,** switch to `HOLD` and back to `GUIDED` to start again.
-- **Don't also run a real detector.** Two publishers on the same topics would contradict each other.
+- **Run only one ball source:** the fake ball, the fetch game or a real detector. Two publishers on the same topics would contradict each other.
 
 ## Settings
 

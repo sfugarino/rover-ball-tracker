@@ -272,6 +272,10 @@ class ParameterType:
     PARAMETER_STRING = 4
 
 
+class SetMode:
+    Request = _Bag
+
+
 class GetParameters:
     Request = _Bag
 
@@ -295,6 +299,11 @@ def install():
     qos_mod.ReliabilityPolicy = ReliabilityPolicy
     qos_mod.HistoryPolicy = HistoryPolicy
     rclpy_mod.qos = qos_mod
+
+    executors_mod = _module('rclpy.executors')
+    executors_mod.ExternalShutdownException = type(
+        'ExternalShutdownException', (Exception,), {})
+    rclpy_mod.executors = executors_mod
 
     cv_bridge_mod = _module('cv_bridge')
     cv_bridge_mod.CvBridge = CvBridge
@@ -336,6 +345,7 @@ def install():
 
     mavros_srv_mod = _module('mavros_msgs.srv')
     mavros_srv_mod.StreamRate = StreamRate
+    mavros_srv_mod.SetMode = SetMode
     mavros_mod.srv = mavros_srv_mod
 
 
