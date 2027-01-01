@@ -20,6 +20,7 @@ def generate_launch_description():
     detector_arg = DeclareLaunchArgument(
         'detector',
         default_value='hsv',
+        choices=['hsv', 'model', 'tf'],
         description="Ball detector: 'hsv' (colour), 'model' (YOLO ONNX) or 'tf' (TensorFlow)",
     )
 

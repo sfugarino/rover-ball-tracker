@@ -20,7 +20,7 @@ The launch file does **not** start MAVROS or the RealSense camera. Start those i
 
 | Argument | Default | Description |
 |---|---|---|
-| `detector` | `hsv` | Which ball detector to start: `hsv`, `model` or `tf` |
+| `detector` | `hsv` | Which ball detector to start: `hsv`, `model` or `tf`. Any other value stops the launch with an error |
 | `params_file` | installed `config/params.yaml` | Parameter file given to both nodes. Use a full path |
 
 Arguments are written as `name:=value`:
@@ -58,7 +58,6 @@ Every node uses `output='screen'`, which shows its log in the terminal, and `emu
 
 ## Things to watch
 
-- **A misspelled `detector` value gives no error.** None of the conditions match, so no detector starts. The rover controller stays still and, once activated, logs that it is waiting for the ball detector.
 - **`model` and `tf` need a model.** Set `model_path` or `tf_model_dir` in the parameter file. They are parameters, not launch arguments.
 - **Edits need a rebuild.** The launch file and `params.yaml` are read from the installed package. After changing either, run `colcon build --packages-select rover_ball_tracker`.
 - **Your own parameter file replaces the default one.** The two are not merged: anything you leave out takes the default written in the code. Starting from a copy of [`params.yaml`](../config/params.yaml) avoids surprises. All settings are explained in the [config README](../config/README.md).
