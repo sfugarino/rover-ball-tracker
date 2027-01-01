@@ -77,6 +77,12 @@ source install/setup.bash
 
 ## ArduRover Configuration
 
+### Velocity frame
+
+The app sends body-relative velocities. MAVROS defaults to `LOCAL_NED`, which would read "forward" as East, so the controller sets `mav_frame: BODY_NED` on `/mavros/setpoint_velocity` when activated. It does not move until MAVROS confirms. The change stays in effect after the app exits.
+
+The rover also does not start until the ball detector is publishing. After a search that finds nothing, or a fault, switch to HOLD and back to GUIDED to try again.
+
 ### RC switch → flight mode
 
 In **Mission Planner** → Config → Extended Tuning, assign your spare RC switch channel to toggle between:
@@ -90,7 +96,7 @@ The app never arms the rover or changes modes autonomously. The operator is alwa
 
 ### Geofence
 
-Set up a **circle fence** in Mission Planner (Config → GeoFence). The app reads `FENCE_ENABLE`, `FENCE_TYPE`, and `FENCE_RADIUS` from the flight controller at startup via MAVROS and uses the radius as the search boundary. If no fence is configured on the FC, the fallback bounds in `config/params.yaml` are used.
+Set up a **circle fence** in Mission Planner (Config → GeoFence). The app reads `FENCE_ENABLE`, `FENCE_TYPE`, and `FENCE_RADIUS` from the flight controller at startup via MAVROS and uses the radius as the search boundary. The search stays inside the larger of `geofence_margin_m` and the autopilot's `FENCE_MARGIN`. If no fence is configured on the FC, the fallback bounds in `config/params.yaml` are used.
 
 ## Running
 
@@ -99,8 +105,10 @@ Open three terminals:
 **Terminal 1 — MAVROS**
 ```bash
 source /opt/ros/jazzy/setup.bash
-ros2 launch mavros apm.launch fcu_url:=/dev/ttyUSB0:921600
+ros2 launch mavros apm.launch namespace:=mavros fcu_url:=/dev/ttyUSB0:921600
 ```
+
+`namespace:=mavros` is required: without it MAVROS publishes `/state` rather than `/mavros/state`, and the app never activates. The app requests 10 Hz telemetry itself (`telemetry_rate_hz`) when activated.
 
 **Terminal 2 — RealSense camera**
 ```bash
@@ -131,6 +139,17 @@ ros2 launch rover_ball_tracker ball_tracker.launch.py detector:=model   # YOLO /
 ros2 launch rover_ball_tracker ball_tracker.launch.py detector:=tf      # TensorFlow
 ```
 
+## Simulation (SITL)
+
+With ArduPilot built in `~/ardupilot`, start a simulated skid-steer rover with a 22 m circle fence:
+
+```bash
+sim/start.sh
+ros2 launch mavros apm.launch namespace:=mavros fcu_url:=tcp://127.0.0.1:5760   # second terminal
+```
+
+Fence settings are in `sim/fence.parm`. The simulator has no camera, so publish `/ball_tracker/ball_detected` yourself to stand in for the detector.
+
 ## ROS2 Interface
 
 ### Topics
@@ -152,7 +171,9 @@ ros2 launch rover_ball_tracker ball_tracker.launch.py detector:=tf      # Tensor
 
 | Service | Type | Purpose |
 |---|---|---|
-| `/mavros/param/get` | `mavros_msgs/ParamGet` | Fetch geofence from FC at startup |
+| `/mavros/param/get_parameters` | `rcl_interfaces/GetParameters` | Read the FC geofence on first activation |
+| `/mavros/set_stream_rate` | `mavros_msgs/StreamRate` | Request faster telemetry |
+| `/mavros/setpoint_velocity/set_parameters` | `rcl_interfaces/SetParameters` | Set `mav_frame: BODY_NED` |
 
 ## State Machine
 
@@ -179,6 +200,8 @@ ros2 launch rover_ball_tracker ball_tracker.launch.py detector:=tf      # Tensor
          │    stopped      │
          └─────────────────┘
 
+  Search finished without finding the ball → NOT_FOUND (stopped)
+  Fault (e.g. camera or detector silent while moving) → ERROR (stopped)
   Any state: RC switch LOW (mode ≠ GUIDED or disarmed) → IDLE + stop
 ```
 

@@ -106,7 +106,8 @@ class BallDetectorNode(Node):
             self._depth_buffer.append(msg)
 
     def _rgb_cb(self, msg: Image):
-        if not self._intrinsics_ready:
+        # Publishing nothing tells the controller that we cannot detect.
+        if not self._intrinsics_ready or not self._ready():
             return
 
         with self._lock:
@@ -123,6 +124,10 @@ class BallDetectorNode(Node):
 
         if self.get_parameter('publish_debug_image').value:
             self._publish_debug(bgr, detected, cx_px, cy_px, radius)
+
+    def _ready(self) -> bool:
+        """False when this detector cannot detect anything."""
+        return True
 
     @staticmethod
     def _stamp_s(msg) -> float | None:

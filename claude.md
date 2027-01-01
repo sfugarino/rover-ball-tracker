@@ -64,27 +64,28 @@ Run tests with `python3 -m pytest tests` (no ROS2 install required).
 - Deprojects pixel centroid to 3D using camera intrinsics
 - Publishes: `/ball_tracker/ball_detected` (Bool), `/ball_tracker/ball_position` (PointStamped in camera optical frame), `/ball_tracker/debug_image`
 
-**`rover_controller`** — 6-state machine
+**`rover_controller`** — 7-state machine
 - Subscribes: `/ball_tracker/ball_detected`, `/ball_tracker/ball_position`, `/mavros/state`, `/mavros/local_position/pose`
-- Publishes: `cmd_vel_topic` (default `/mavros/setpoint_velocity/cmd_vel`; TwistStamped, 10 Hz; MAVROS needs `mav_frame: BODY_NED` for body-relative velocity — frame_id is ignored), `/ball_tracker/controller_state`
-- Services: `/mavros/param/get` (geofence fetch)
+- Publishes: `cmd_vel_topic` (default `/mavros/setpoint_velocity/cmd_vel`; TwistStamped, 10 Hz; the node sets MAVROS `mav_frame: BODY_NED` itself; frame_id is ignored), `/ball_tracker/controller_state`
+- Services: `/mavros/param/get_parameters` (geofence fetch), `/mavros/setpoint_velocity/set_parameters` (velocity frame), `/mavros/set_stream_rate` (telemetry rate)
 
 ### State Machine
 
 | State | Behaviour | Exit condition |
 |---|---|---|
-| `IDLE` | Stopped. Fetches geofence from FC on first connection. | `_is_activated()` true + fence ready |
+| `IDLE` | Stopped. Fetches geofence from FC on first connection. | `_is_activated()` true + fence ready + `BODY_NED` confirmed + telemetry rate requested + detector publishing |
 | `SCANNING` | Rotates at `scan_angular_speed`. | Valid ball → APPROACHING; swept yaw ≥ `scan_rotation_rad` (or `scan_timeout_s` backstop) → GEOFENCE_SEARCH |
 | `APPROACHING` | P-control on bearing in `base_link` (FLU): `angular.z = +Kp × atan2(left, forward)`; ball position is first transformed by the camera mount params. Holds still if the ball is not valid. | Distance < `arrived_distance_m` → ARRIVED; no valid ball for `ball_lost_timeout_s` → SCANNING |
-| `GEOFENCE_SEARCH` | Lawnmower waypoint path within geofence bounds. | Valid ball → APPROACHING; waypoints exhausted → IDLE |
+| `GEOFENCE_SEARCH` | Lawnmower waypoint path within geofence bounds. | Valid ball → APPROACHING; waypoints exhausted (or none) → NOT_FOUND |
 | `ARRIVED` | Stopped. | `_is_activated()` drops → IDLE |
+| `NOT_FOUND` | Stopped (latched). | `_is_activated()` drops → IDLE |
 | `ERROR` | Stopped (latched). | `_is_activated()` drops → IDLE |
 
 Any state: `_is_activated()` false → IDLE + stop immediately.
 
 A ball is "valid" (`_ball_valid()`) only if the detector flag is true AND the last `ball_position` arrived within `ball_lost_timeout_s`; stale positions are never driven on.
 
-**ERROR triggers** (checked every control tick while activated): MAVROS `connected` false; `/mavros/state` silent > `mav_state_timeout_s`; local pose missing/stale (> 3× `pose_timeout_s`) during GEOFENCE_SEARCH; rover outside a circle fence's radius during GEOFENCE_SEARCH. On node shutdown a zero-velocity setpoint is published.
+**ERROR triggers** (checked every control tick while activated): MAVROS `connected` false; `/mavros/state` silent > `mav_state_timeout_s`; local pose missing/stale (> 3× `pose_timeout_s`) during GEOFENCE_SEARCH; rover outside a circle fence's radius during GEOFENCE_SEARCH; detector silent > `detector_timeout_s` while scanning, approaching or searching. A detector with no model loaded publishes nothing. On node shutdown a zero-velocity setpoint is published.
 
 ### Activation via MAVLink
 
@@ -98,19 +99,19 @@ The operator arms and controls the mode via the RC transmitter. The app never ar
 
 ### Geofence Retrieval
 
-On first MAVROS connection, async param fetch chain:
+On first activation, one async `get_parameters` request (retried every 2 s until MAVROS has pulled the values):
 
 ```
-FENCE_ENABLE → FENCE_TYPE (bit 1 = circle) → FENCE_RADIUS → ±radius as N/S/E/W bounds
+FENCE_ENABLE, FENCE_TYPE (bit 1 = circle), FENCE_RADIUS, FENCE_MARGIN → ±radius as N/S/E/W bounds
 ```
 
-For a circle fence the lawnmower lanes are clipped to `radius − geofence_margin_m` so no waypoint lies outside the circle. Waypoints are local-position offsets (assumes the local origin is near home, where the fence is centred). Rectangle/config fallback bounds are used as-is.
+For a circle fence the lawnmower lanes are clipped to `radius − max(geofence_margin_m, FENCE_MARGIN)` so no waypoint lies outside the circle. Waypoints are local-position offsets (assumes the local origin is near home, where the fence is centred). Rectangle/config fallback bounds are used as-is.
 
-Falls back to `params.yaml` values if: service unavailable, fence disabled, or non-circle fence type.
+Falls back to `params.yaml` values if: no values within `fence_fetch_timeout_s`, fence disabled, or non-circle fence type. MAVROS must be launched with `namespace:=mavros`.
 
 ### MAVROS frame note
 
-MAVROS ignores the `frame_id` of `cmd_vel`; velocities are interpreted in the setpoint_velocity plugin's `mav_frame` (default `LOCAL_NED`). The controller sends body-relative (FLU) commands, so set `mav_frame: BODY_NED`. The yaw sign convention has been checked by unit test and analysis, **not yet in SITL**.
+MAVROS ignores the `frame_id` of `cmd_vel`; velocities are interpreted in the setpoint_velocity plugin's `mav_frame` (default `LOCAL_NED`). The controller sends body-relative (FLU) commands, so it sets `mav_frame: BODY_NED` through the plugin's `set_parameters` service before driving. The yaw sign convention has been checked by unit test and analysis, **not yet in SITL**.
 
 ### RealSense Integration
 
@@ -144,7 +145,7 @@ ros2 launch rover_ball_tracker ball_tracker.launch.py
 | `scan_timeout_s` | `30.0` | Backstop only; must exceed `scan_rotation_rad / scan_angular_speed` |
 | `camera_mount_{x,y}_m`, `camera_mount_{yaw,pitch}_rad` | `0` | Camera offset/yaw/pitch vs `base_link` (FLU; pitch>0 = down, yaw>0 = left) |
 | `cmd_vel_topic` | `/mavros/setpoint_velocity/cmd_vel` | Velocity setpoint topic |
-| `pose_timeout_s` / `mav_state_timeout_s` | `1.0` / `5.0` | Staleness limits for fault detection |
+| `pose_timeout_s` / `mav_state_timeout_s` / `detector_timeout_s` | `1.0` / `5.0` / `2.0` | Staleness limits for fault detection |
 | `geofence_margin_m` | `1.0` | Inset from an FC circle fence for the search path |
 | `max_depth_sync_s` | `0.1` | Max RGB/depth stamp difference when pairing frames |
 | `approach_speed` | `0.40 m/s` | Forward speed toward ball |

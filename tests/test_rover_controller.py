@@ -284,6 +284,7 @@ class TestFaults:
         set_yaw(node, clock, 0.0)
         clock.t += 10.0
         node._mav_state_time_s = clock.t
+        node._detector_time_s = clock.t
         node._control_loop()
         assert node._state is S.ERROR
 
@@ -344,3 +345,188 @@ class TestShutdownStop:
         mod.main()
         msgs = made[0]._cmd_vel_pub.messages
         assert msgs and msgs[-1].twist.linear.x == 0.0
+
+
+def activate(node, clock):
+    node._mav_state = FakeMavState('GUIDED', True)
+    node._mav_state_time_s = clock.t
+    node._fence_initialized = True
+
+
+def heartbeat(node, detected=False):
+    from std_msgs.msg import Bool
+    node._ball_detected_cb(Bool(data=detected))
+
+
+def accept_frame(node, successful=True):
+    result = type('R', (), {'successful': successful})()
+    node._frame_future.set_result(type('Resp', (), {'results': [result]})())
+
+
+class TestSearchEnd:
+
+    @pytest.mark.parametrize('waypoints', [[(1.0, 1.0)], []])
+    def test_finished_search_stays_stopped(self, node, clock, waypoints):
+        S = node._state.__class__
+        activate(node, clock)
+        node._frame_confirmed = True
+        node._set_state(S.GEOFENCE_SEARCH)
+        node._geofence_waypoints = waypoints
+        node._geofence_wp_index = len(waypoints)
+        set_yaw(node, clock, 0.0)
+        heartbeat(node)
+        for _ in range(3):
+            node._control_loop()
+            assert node._state is S.NOT_FOUND
+        assert last_cmd(node).linear.x == 0.0
+        assert last_cmd(node).angular.z == 0.0
+
+
+class TestDetectorWatchdog:
+
+    def test_does_not_start_without_detector(self, node, clock):
+        S = node._state.__class__
+        activate(node, clock)
+        node._frame_confirmed = node._stream_rate_set = True
+        node._control_loop()
+        assert node._state is S.IDLE
+        assert last_cmd(node).angular.z == 0.0
+        heartbeat(node)
+        node._control_loop()
+        assert node._state is S.SCANNING
+
+    @pytest.mark.parametrize('name', ['SCANNING', 'APPROACHING', 'GEOFENCE_SEARCH'])
+    def test_silent_detector_while_moving_is_error(self, node, clock, name):
+        S = node._state.__class__
+        activate(node, clock)
+        heartbeat(node)
+        node._set_state(S[name])
+        clock.t += 2.5
+        node._mav_state_time_s = clock.t
+        set_yaw(node, clock, 0.0)
+        node._control_loop()
+        assert node._state is S.ERROR
+        assert last_cmd(node).linear.x == 0.0
+
+
+class TestVelocityFrame:
+
+    def test_holds_until_mavros_accepts_body_frame(self, node, clock):
+        S = node._state.__class__
+        activate(node, clock)
+        heartbeat(node)
+        node._control_loop()                  # service not available
+        assert node._frame_future is None and node._state is S.IDLE
+
+        node._frame_cli.ready = True
+        node._control_loop()
+        assert node._state is S.IDLE
+        accept_frame(node)
+        node._stream_rate_set = True
+        node._control_loop()
+        assert node._state is S.SCANNING
+
+    def test_rejected_or_unanswered_request_is_retried(self, node, clock):
+        S = node._state.__class__
+        activate(node, clock)
+        node._frame_cli.ready = True
+        node._control_loop()
+        first = node._frame_future
+        accept_frame(node, successful=False)
+        clock.t += 2.5
+        node._mav_state_time_s = clock.t
+        node._control_loop()
+        assert node._frame_future is not first
+        assert node._state is S.IDLE
+
+    def test_confirmed_again_after_reactivation(self, node, clock):
+        activate(node, clock)
+        node._frame_confirmed = True
+        node._mav_state = FakeMavState('HOLD', True)
+        node._control_loop()
+        assert node._frame_confirmed is False
+
+
+def reply(node, *values):
+    """Answer the pending fence request; None = parameter not set yet."""
+    out = []
+    for v in values:
+        kind = 0 if v is None else 3 if isinstance(v, float) else 2
+        out.append(type('V', (), {'type': kind, 'integer_value': v if kind == 2 else 0,
+                                  'double_value': v if kind == 3 else 0.0})())
+    node._fence_future.set_result(type('Resp', (), {'values': out})())
+
+
+class TestFenceFetch:
+
+    def request(self, node, clock):
+        node._mav_state = FakeMavState('GUIDED', True)
+        node._mav_state_time_s = clock.t
+        node._param_cli.ready = True
+        node._control_loop()
+
+    def test_circle_fence_applied(self, node, clock):
+        self.request(node, clock)
+        reply(node, 1, 6, 20.0, 2.0)
+        assert node._fence_radius_m == 20.0
+        assert node._fence_bounds['north'] == 20.0
+
+    @pytest.mark.parametrize('values', [(0, 6, 20.0, 2.0), (1, 4, 20.0, 2.0)])
+    def test_no_active_circle_uses_config(self, node, clock, values):
+        self.request(node, clock)
+        reply(node, *values)
+        assert node._fence_initialized and node._fence_radius_m is None
+
+    def test_unpulled_parameters_are_retried(self, node, clock):
+        self.request(node, clock)
+        reply(node, None, None, None, None)
+        assert not node._fence_initialized
+        clock.t += 2.5
+        self.request(node, clock)
+        reply(node, 1, 2, 15.0, 2.0)
+        assert node._fence_radius_m == 15.0
+
+    def test_unavailable_service_falls_back_only_after_timeout(self, node, clock):
+        node._mav_state = FakeMavState('GUIDED', True)
+        node._mav_state_time_s = clock.t
+        node._control_loop()
+        assert not node._fence_initialized
+        clock.t += 31.0
+        node._mav_state_time_s = clock.t
+        node._control_loop()
+        assert node._fence_initialized and node._fence_radius_m is None
+
+    def test_search_stays_inside_the_fc_margin(self, node, clock):
+        self.request(node, clock)
+        reply(node, 1, 2, 8.0, 2.0)
+        node._init_geofence_waypoints()
+        assert max(math.hypot(x, y) for x, y in node._geofence_waypoints) <= 6.0 + 1e-6
+
+
+class TestStreamRate:
+
+    def test_requested_before_starting(self, node, clock):
+        S = node._state.__class__
+        activate(node, clock)
+        heartbeat(node)
+        node._frame_confirmed = True
+        node._stream_cli.ready = True
+        node._control_loop()
+        assert node._state is S.IDLE
+        node._stream_future.set_result(object())
+        node._control_loop()
+        assert node._state is S.SCANNING
+
+    def test_request_contents_and_retry(self, node, clock):
+        activate(node, clock)
+        node._frame_confirmed = True
+        node._stream_cli.ready = True
+        sent = []
+        real = node._stream_cli.call_async
+        node._stream_cli.call_async = lambda r: sent.append(r) or real(r)
+        node._control_loop()
+        clock.t += 2.5
+        node._mav_state_time_s = clock.t
+        node._control_loop()
+        assert len(sent) == 2
+        assert (sent[0].stream_id, sent[0].message_rate, sent[0].on_off) == (0, 10, True)

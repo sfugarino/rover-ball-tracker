@@ -117,7 +117,7 @@ class ModelBallDetectorNode(BallDetectorNode):
         path = os.path.expanduser(self.get_parameter('model_path').value)
         if not path:
             self.get_logger().error(
-                "Parameter 'model_path' is empty — no detections will be produced. "
+                "Parameter 'model_path' is empty — the rover will not start. "
                 'Set it to a YOLO .onnx file (see rover_ball_tracker/ml/README.md).')
             return
         if not os.path.isfile(path):
@@ -141,6 +141,9 @@ class ModelBallDetectorNode(BallDetectorNode):
                                      swapRB=True, crop=False)
         self._net.setInput(blob)
         return self._net.forward(), scale, pad_x, pad_y
+
+    def _ready(self) -> bool:
+        return self._net is not None
 
     def _detect_ball(self, bgr: np.ndarray) -> tuple[bool, int, int, int]:
         """Return (detected, cx_px, cy_px, radius_px) from the model."""

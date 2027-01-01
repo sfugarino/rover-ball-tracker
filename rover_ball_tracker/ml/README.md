@@ -82,7 +82,7 @@ All parameters of the HSV detector still apply (topics, `min/max_ball_radius_px`
 
 | Parameter | Default | Description |
 |---|---|---|
-| `model_path` | `""` | Path to the `.onnx` file. **Required.** Empty → node logs an error and reports no ball; a non-existent path raises at startup. |
+| `model_path` | `""` | Path to the `.onnx` file. **Required.** Empty → node logs an error and publishes nothing, so the rover will not start; a non-existent path raises at startup. |
 | `model_format` | `yolov8` | `yolov8` or `yolov5` (see table above). |
 | `model_input_size` | `640` | Square network input edge in pixels; must match the export. |
 | `ball_class_id` | `32` | Class to track (COCO `sports ball`). `-1` = any class. |
