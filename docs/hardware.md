@@ -40,7 +40,7 @@ flowchart LR
     SENSE -- power --> LED
 
     CAM -. USB .-> CC
-    CC <-. "MAVLink (USB or serial)" .-> FC
+    CC <-- "MAVLink (UART)" --> FC
     GPS -. CAN .-> FC
     GROUND <-. radio .-> AIR
     AIR <-. "MAVLink + RC" .-> FC
@@ -59,6 +59,6 @@ flowchart LR
 
 - Which of Cube outputs 1 and 2 drives the left side
 - The Sabertooth DIP switch input mode
-- How the Jetson and the Herelink air unit connect to the Cube
+- Which Cube ports the Jetson (UART) and the Herelink air unit use, and the UART baud rate
 - The backup telemetry radio model
 - How the PL-100 feeds the HYB-BEC

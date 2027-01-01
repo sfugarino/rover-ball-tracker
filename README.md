@@ -121,8 +121,10 @@ Open three terminals:
 **Terminal 1 — MAVROS**
 ```bash
 source /opt/ros/jazzy/setup.bash
-ros2 launch mavros apm.launch namespace:=mavros fcu_url:=/dev/ttyUSB0:921600
+ros2 launch mavros apm.launch namespace:=mavros fcu_url:=/dev/ttyTHS1:921600
 ```
+
+This is for a Jetson Orin Nano wired to the Cube by UART. The device name depends on the JetPack version and pins used. The baud rate must match the Cube port's `SERIALx_BAUD` (`921`), with `SERIALx_PROTOCOL = 2`. If the port is busy or garbled, run `sudo systemctl disable --now nvgetty`, and make sure your user is in the `dialout` group.
 
 `namespace:=mavros` is required: without it MAVROS publishes `/state` rather than `/mavros/state`, and the app never activates. The app requests 10 Hz telemetry itself (`telemetry_rate_hz`) when activated.
 
