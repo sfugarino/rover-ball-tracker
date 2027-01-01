@@ -122,6 +122,14 @@ class MavState:
         self.armed = False
 
 
+class StreamRateRequest:
+    pass
+
+
+class StreamRate:
+    Request = StreamRateRequest
+
+
 class ReliabilityPolicy:
     BEST_EFFORT = 1
     RELIABLE = 2
@@ -325,6 +333,10 @@ def install():
     mavros_msg_mod = _module('mavros_msgs.msg')
     mavros_msg_mod.State = MavState
     mavros_mod.msg = mavros_msg_mod
+
+    mavros_srv_mod = _module('mavros_msgs.srv')
+    mavros_srv_mod.StreamRate = StreamRate
+    mavros_mod.srv = mavros_srv_mod
 
 
 install()

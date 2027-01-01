@@ -387,7 +387,7 @@ class TestDetectorWatchdog:
     def test_does_not_start_without_detector(self, node, clock):
         S = node._state.__class__
         activate(node, clock)
-        node._frame_confirmed = True
+        node._frame_confirmed = node._stream_rate_set = True
         node._control_loop()
         assert node._state is S.IDLE
         assert last_cmd(node).angular.z == 0.0
@@ -422,6 +422,7 @@ class TestVelocityFrame:
         node._control_loop()
         assert node._state is S.IDLE
         accept_frame(node)
+        node._stream_rate_set = True
         node._control_loop()
         assert node._state is S.SCANNING
 
@@ -500,3 +501,32 @@ class TestFenceFetch:
         reply(node, 1, 2, 8.0, 2.0)
         node._init_geofence_waypoints()
         assert max(math.hypot(x, y) for x, y in node._geofence_waypoints) <= 6.0 + 1e-6
+
+
+class TestStreamRate:
+
+    def test_requested_before_starting(self, node, clock):
+        S = node._state.__class__
+        activate(node, clock)
+        heartbeat(node)
+        node._frame_confirmed = True
+        node._stream_cli.ready = True
+        node._control_loop()
+        assert node._state is S.IDLE
+        node._stream_future.set_result(object())
+        node._control_loop()
+        assert node._state is S.SCANNING
+
+    def test_request_contents_and_retry(self, node, clock):
+        activate(node, clock)
+        node._frame_confirmed = True
+        node._stream_cli.ready = True
+        sent = []
+        real = node._stream_cli.call_async
+        node._stream_cli.call_async = lambda r: sent.append(r) or real(r)
+        node._control_loop()
+        clock.t += 2.5
+        node._mav_state_time_s = clock.t
+        node._control_loop()
+        assert len(sent) == 2
+        assert (sent[0].stream_id, sent[0].message_rate, sent[0].on_off) == (0, 10, True)

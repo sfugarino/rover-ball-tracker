@@ -108,11 +108,7 @@ source /opt/ros/jazzy/setup.bash
 ros2 launch mavros apm.launch namespace:=mavros fcu_url:=/dev/ttyUSB0:921600
 ```
 
-`namespace:=mavros` is required: without it MAVROS publishes `/state` rather than `/mavros/state`, and the app never activates. Then, once MAVROS is connected, raise the telemetry rate (the position otherwise arrives too slowly to steer by):
-
-```bash
-ros2 service call /mavros/set_stream_rate mavros_msgs/srv/StreamRate "{stream_id: 0, message_rate: 10, on_off: true}"
-```
+`namespace:=mavros` is required: without it MAVROS publishes `/state` rather than `/mavros/state`, and the app never activates. The app requests 10 Hz telemetry itself (`telemetry_rate_hz`) when activated.
 
 **Terminal 2 — RealSense camera**
 ```bash
@@ -165,6 +161,7 @@ ros2 launch rover_ball_tracker ball_tracker.launch.py detector:=tf      # Tensor
 | Service | Type | Purpose |
 |---|---|---|
 | `/mavros/param/get_parameters` | `rcl_interfaces/GetParameters` | Read the FC geofence on first activation |
+| `/mavros/set_stream_rate` | `mavros_msgs/StreamRate` | Request faster telemetry |
 | `/mavros/setpoint_velocity/set_parameters` | `rcl_interfaces/SetParameters` | Set `mav_frame: BODY_NED` |
 
 ## State Machine

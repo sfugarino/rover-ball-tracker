@@ -67,13 +67,13 @@ Run tests with `python3 -m pytest tests` (no ROS2 install required).
 **`rover_controller`** — 7-state machine
 - Subscribes: `/ball_tracker/ball_detected`, `/ball_tracker/ball_position`, `/mavros/state`, `/mavros/local_position/pose`
 - Publishes: `cmd_vel_topic` (default `/mavros/setpoint_velocity/cmd_vel`; TwistStamped, 10 Hz; the node sets MAVROS `mav_frame: BODY_NED` itself; frame_id is ignored), `/ball_tracker/controller_state`
-- Services: `/mavros/param/get_parameters` (geofence fetch), `/mavros/setpoint_velocity/set_parameters` (velocity frame)
+- Services: `/mavros/param/get_parameters` (geofence fetch), `/mavros/setpoint_velocity/set_parameters` (velocity frame), `/mavros/set_stream_rate` (telemetry rate)
 
 ### State Machine
 
 | State | Behaviour | Exit condition |
 |---|---|---|
-| `IDLE` | Stopped. Fetches geofence from FC on first connection. | `_is_activated()` true + fence ready + `BODY_NED` confirmed + detector publishing |
+| `IDLE` | Stopped. Fetches geofence from FC on first connection. | `_is_activated()` true + fence ready + `BODY_NED` confirmed + telemetry rate requested + detector publishing |
 | `SCANNING` | Rotates at `scan_angular_speed`. | Valid ball → APPROACHING; swept yaw ≥ `scan_rotation_rad` (or `scan_timeout_s` backstop) → GEOFENCE_SEARCH |
 | `APPROACHING` | P-control on bearing in `base_link` (FLU): `angular.z = +Kp × atan2(left, forward)`; ball position is first transformed by the camera mount params. Holds still if the ball is not valid. | Distance < `arrived_distance_m` → ARRIVED; no valid ball for `ball_lost_timeout_s` → SCANNING |
 | `GEOFENCE_SEARCH` | Lawnmower waypoint path within geofence bounds. | Valid ball → APPROACHING; waypoints exhausted (or none) → NOT_FOUND |

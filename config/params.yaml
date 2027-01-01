@@ -104,6 +104,7 @@ rover_controller:
     # MAVROS ignores the frame_id on this topic.  The controller sets the MAVROS
     # setpoint_velocity param  mav_frame: BODY_NED  itself before driving.
     cmd_vel_topic:       "/mavros/setpoint_velocity/cmd_vel"
+    telemetry_rate_hz:   10          # requested from the autopilot on activation
     detector_timeout_s:  2.0         # detector silent this long → ERROR (must exceed one frame's inference time)
     pose_timeout_s:      1.0         # local pose older than this is "stale"
     mav_state_timeout_s: 5.0         # /mavros/state silent this long → ERROR

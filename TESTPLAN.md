@@ -84,6 +84,7 @@ python3 -m pytest tests/test_ball_detector.py -v
 | U2.21 | No detector message yet | Stays IDLE, zero velocity |
 | U2.22 | Detector silent > `detector_timeout_s` while moving | → ERROR |
 | U2.23 | `mav_frame` not yet accepted, rejected or unanswered | Stays IDLE; request retried |
+| U2.26 | Telemetry rate not yet requested or unanswered | Stays IDLE; request retried |
 | U2.24 | Mode changes to HOLD while in ERROR | → IDLE |
 | U2.25 | Node `main()` exits | Final zero-velocity setpoint published |
 

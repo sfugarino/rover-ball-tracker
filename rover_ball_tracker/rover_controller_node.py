@@ -40,6 +40,9 @@ The velocities are body-relative, so before driving this node sets the MAVROS
 setpoint_velocity parameter ``mav_frame`` to BODY_NED (the MAVROS default,
 LOCAL_NED, would read "forward" as East).  It stays in IDLE until MAVROS
 confirms the change, and until the ball detector is publishing.
+
+It also asks the autopilot, via /mavros/set_stream_rate, to send telemetry at
+telemetry_rate_hz; the default rate is too slow to steer by.
 """
 
 import math
@@ -49,6 +52,7 @@ from typing import Optional
 import rclpy
 from geometry_msgs.msg import PoseStamped, PointStamped, TwistStamped
 from mavros_msgs.msg import State as MavState
+from mavros_msgs.srv import StreamRate
 from rcl_interfaces.msg import Parameter, ParameterType, ParameterValue
 from rcl_interfaces.srv import GetParameters, SetParameters
 from rclpy.node import Node
@@ -126,6 +130,9 @@ class RoverControllerNode(Node):
         # parameter.  For body-relative commands set mav_frame: BODY_NED.
         self.declare_parameter('cmd_vel_topic', '/mavros/setpoint_velocity/cmd_vel')
 
+        # Telemetry rate requested from the autopilot (all MAVLink streams).
+        self.declare_parameter('telemetry_rate_hz', 10)
+
         # Fault detection (-> ERROR state while activated)
         # The detector publishes ball_detected once per camera frame, so silence
         # means the camera or detector is down.
@@ -156,6 +163,11 @@ class RoverControllerNode(Node):
         self._frame_future = None
         self._frame_request_time_s: Optional[float] = None
         self._waiting_reason: Optional[str] = None
+
+        # Telemetry rate: requested again after every activation.
+        self._stream_rate_set: bool = False
+        self._stream_future = None
+        self._stream_request_time_s: Optional[float] = None
 
         self._scan_start_time_s: Optional[float] = None
         self._scan_angle_rad: float = 0.0
@@ -199,6 +211,8 @@ class RoverControllerNode(Node):
 
         self._frame_cli = self.create_client(
             SetParameters, '/mavros/setpoint_velocity/set_parameters')
+
+        self._stream_cli = self.create_client(StreamRate, '/mavros/set_stream_rate')
 
         # --- Control timer ---
         rate = self.get_parameter('cmd_vel_rate_hz').value
@@ -252,6 +266,8 @@ class RoverControllerNode(Node):
                 self._set_state(State.IDLE)
             self._frame_confirmed = False
             self._frame_future = None
+            self._stream_rate_set = False
+            self._stream_future = None
             self._waiting_reason = None
             self._fence_future = None
             self._fence_wait_start_s = None
@@ -293,6 +309,11 @@ class RoverControllerNode(Node):
             self._wait('MAVROS to accept mav_frame=BODY_NED')
             return
 
+        if not self._stream_rate_set:
+            self._request_stream_rate()
+            self._wait('MAVROS to set the telemetry rate')
+            return
+
         if not self._detector_fresh():
             self._wait('the ball detector')
             return
@@ -331,6 +352,31 @@ class RoverControllerNode(Node):
             self._frame_confirmed = bool(future.result().results[0].successful)
         except Exception as exc:
             self.get_logger().warn(f'Setting mav_frame failed: {exc}')
+
+    def _request_stream_rate(self):
+        """Ask the autopilot for faster telemetry; retry until MAVROS replies."""
+        now = self._now()
+        if (self._stream_future is not None
+                and now - self._stream_request_time_s < 2.0):
+            return
+        if not self._stream_cli.service_is_ready():
+            return
+        req = StreamRate.Request()
+        req.stream_id = 0       # all streams
+        req.message_rate = int(self.get_parameter('telemetry_rate_hz').value)
+        req.on_off = True
+        self._stream_request_time_s = now
+        self._stream_future = self._stream_cli.call_async(req)
+        self._stream_future.add_done_callback(self._on_stream_rate)
+
+    def _on_stream_rate(self, future):
+        if future is not self._stream_future:
+            return      # reply to a request we have since abandoned
+        try:
+            future.result()     # empty response: arrival is all we learn
+            self._stream_rate_set = True
+        except Exception as exc:
+            self.get_logger().warn(f'Setting the telemetry rate failed: {exc}')
 
     def _handle_scanning(self):
         now = self._now()
