@@ -139,6 +139,17 @@ ros2 launch rover_ball_tracker ball_tracker.launch.py detector:=model   # YOLO /
 ros2 launch rover_ball_tracker ball_tracker.launch.py detector:=tf      # TensorFlow
 ```
 
+## Simulation (SITL)
+
+With ArduPilot built in `~/ardupilot`, start a simulated skid-steer rover with a 22 m circle fence:
+
+```bash
+sim/start.sh
+ros2 launch mavros apm.launch namespace:=mavros fcu_url:=tcp://127.0.0.1:5760   # second terminal
+```
+
+Fence settings are in `sim/fence.parm`. The simulator has no camera, so publish `/ball_tracker/ball_detected` yourself to stand in for the detector.
+
 ## ROS2 Interface
 
 ### Topics
