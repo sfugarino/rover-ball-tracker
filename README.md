@@ -81,7 +81,7 @@ source install/setup.bash
 
 The app sends body-relative velocities. MAVROS defaults to `LOCAL_NED`, which would read "forward" as East, so the controller sets `mav_frame: BODY_NED` on `/mavros/setpoint_velocity` when activated. It does not move until MAVROS confirms. The change stays in effect after the app exits.
 
-The rover also does not start until the ball detector is publishing. After a search that finds nothing, or a fault, switch to HOLD and back to GUIDED to try again.
+The rover also does not start until the ball detector is publishing. After a search that finds nothing, a stall, or a fault, switch to HOLD and back to GUIDED to try again.
 
 ### RC switch → flight mode
 
@@ -201,7 +201,8 @@ Fence settings are in `sim/fence.parm`. The simulator has no camera, so publish 
          └─────────────────┘
 
   Search finished without finding the ball → NOT_FOUND (stopped)
-  Fault (e.g. camera or detector silent while moving) → ERROR (stopped)
+  Fault (e.g. detector silent or outside the fence while moving) → ERROR (stopped)
+  Driving forward but not moving → STALLED (stopped)
   Any state: RC switch LOW (mode ≠ GUIDED or disarmed) → IDLE + stop
 ```
 
@@ -267,6 +268,8 @@ ros2 run rqt_image_view rqt_image_view /ball_tracker/debug_image
 | `approach_kp_yaw` | `0.80` | Bearing-to-yaw-rate proportional gain |
 | `arrived_distance_m` | `0.60 m` | Distance at which rover stops |
 | `ball_lost_timeout_s` | `2.0 s` | Re-scan if ball not seen for this long |
+| `ball_position_timeout_s` | `0.5 s` | Oldest ball position the rover will drive on |
+| `stall_timeout_s` / `stall_distance_m` | `5.0 s` / `0.3 m` | Stop as `STALLED` if driving forward without moving |
 | `geofence_north/south/east/west_m` | `±10.0 m` | Fallback geofence bounds |
 | `geofence_lane_spacing_m` | `2.0 m` | Lane width for lawnmower search |
 | `max_linear_speed` | `0.80 m/s` | Hard cap on all forward commands |

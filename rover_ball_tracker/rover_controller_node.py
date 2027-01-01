@@ -9,6 +9,7 @@ APPROACHING     Ball visible; driving toward it.
 GEOFENCE_SEARCH Ball not found after full rotation; lawnmower search.
 ARRIVED         Within stop distance of ball.
 NOT_FOUND       Search finished without finding the ball; stopped.
+STALLED         Told to drive forward but not moving; stopped.
 ERROR           Unrecoverable fault; stopped.
 
 Activation via MAVLink
@@ -68,6 +69,7 @@ class State(Enum):
     ARRIVED = auto()
     ERROR = auto()
     NOT_FOUND = auto()
+    STALLED = auto()
 
 
 _SENSOR_QOS = QoSProfile(
@@ -101,6 +103,14 @@ class RoverControllerNode(Node):
         self.declare_parameter('approach_kp_yaw', 0.80)        # bearing → yaw-rate gain
         self.declare_parameter('arrived_distance_m', 0.60)     # stop threshold
         self.declare_parameter('ball_lost_timeout_s', 2.0)     # re-scan after N s no detection
+        # Never drive on a position older than this (e.g. depth dropped out).
+        # Must exceed the time between detections.
+        self.declare_parameter('ball_position_timeout_s', 0.5)
+
+        # Stall: driving forward for stall_timeout_s while moving less than
+        # stall_distance_m (obstacle, wheel slip, or the FC holding at its fence).
+        self.declare_parameter('stall_timeout_s', 5.0)
+        self.declare_parameter('stall_distance_m', 0.3)
 
         # Fallback geofence — used when the FC has no fence configured or fetch fails.
         # Primary values come from the ArduRover FENCE_RADIUS parameter at runtime.
@@ -145,6 +155,8 @@ class RoverControllerNode(Node):
         self.declare_parameter('cmd_vel_rate_hz', 10.0)
 
         # --- Runtime state ---
+        self._commanded_fwd: float = 0.0
+        self._stall_anchor: Optional[tuple[float, float, float]] = None   # t, x, y
         self._state = State.IDLE
         self._ball_detected = False
         self._ball_position: Optional[PointStamped] = None
@@ -279,6 +291,11 @@ class RoverControllerNode(Node):
             self.get_logger().error(f'Fault: {fault} — ERROR, stopping.')
             self._set_state(State.ERROR)
 
+        if self._stalled():
+            self.get_logger().error(
+                'Driving forward but not moving (obstacle or FC fence?) — STALLED.')
+            self._set_state(State.STALLED)
+
         dispatch = {
             State.IDLE:            self._handle_idle,
             State.SCANNING:        self._handle_scanning,
@@ -287,6 +304,7 @@ class RoverControllerNode(Node):
             State.ARRIVED:         self._handle_arrived,
             State.ERROR:           self._stop,
             State.NOT_FOUND:       self._stop,
+            State.STALLED:         self._stop,
         }
         dispatch[self._state]()
 
@@ -433,6 +451,11 @@ class RoverControllerNode(Node):
             return
         self._ball_last_valid_s = now
 
+        # Without position we can check neither the fence nor for a stall.
+        if not self._pose_fresh():
+            self._stop()
+            return
+
         forward, left = self._ball_in_body(self._ball_position)
         horiz_dist = math.hypot(forward, left)
         bearing_rad = math.atan2(left, forward)   # positive → ball to the left
@@ -476,15 +499,6 @@ class RoverControllerNode(Node):
         py = self._current_pose.pose.position.y
         dx, dy = wp_x - px, wp_y - py
         dist = math.hypot(dx, dy)
-
-        # Hard guard: never keep driving outside a circle fence.  (Assumes the
-        # local-position origin is at/near home, where the FC fence is centred.)
-        if (self._fence_radius_m is not None
-                and math.hypot(px, py) > self._fence_radius_m):
-            self.get_logger().error('Rover outside geofence radius — ERROR.')
-            self._set_state(State.ERROR)
-            self._stop()
-            return
 
         if dist < self.get_parameter('geofence_wp_accept_radius_m').value:
             self.get_logger().info(
@@ -678,7 +692,7 @@ class RoverControllerNode(Node):
         if self._ball_position_time_s is None:
             return False
         age = self._now() - self._ball_position_time_s
-        return age <= self.get_parameter('ball_lost_timeout_s').value
+        return age <= self.get_parameter('ball_position_timeout_s').value
 
     def _pose_fresh(self) -> bool:
         if self._current_pose is None or self._pose_time_s is None:
@@ -700,15 +714,38 @@ class RoverControllerNode(Node):
                 and self._now() - self._mav_state_time_s
                 > self.get_parameter('mav_state_timeout_s').value):
             return '/mavros/state is stale'
-        if self._state is State.GEOFENCE_SEARCH:
+        if self._state in (State.APPROACHING, State.GEOFENCE_SEARCH):
             limit = 3.0 * self.get_parameter('pose_timeout_s').value
             if (self._pose_time_s is None
                     or self._now() - self._pose_time_s > limit):
-                return 'local position is missing/stale during geofence search'
+                return 'local position is missing/stale while driving'
         moving = (State.SCANNING, State.APPROACHING, State.GEOFENCE_SEARCH)
         if self._state in moving and not self._detector_fresh():
             return 'ball detector is silent (camera or detector down)'
+        # Circle fence.  (Assumes the local-position origin is at/near home,
+        # where the FC fence is centred.)
+        if (self._state in moving and self._fence_radius_m is not None
+                and self._pose_fresh()):
+            p = self._current_pose.pose.position
+            if math.hypot(p.x, p.y) > self._fence_radius_m:
+                return 'rover is outside the geofence radius'
         return None
+
+    def _stalled(self) -> bool:
+        """True after stall_timeout_s of forward command without progress."""
+        # Turning on the spot and holding still are not stalls.
+        if (self._state not in (State.APPROACHING, State.GEOFENCE_SEARCH)
+                or self._commanded_fwd < 0.1 or not self._pose_fresh()):
+            self._stall_anchor = None
+            return False
+        now = self._now()
+        p = self._current_pose.pose.position
+        if (self._stall_anchor is None
+                or math.hypot(p.x - self._stall_anchor[1], p.y - self._stall_anchor[2])
+                >= self.get_parameter('stall_distance_m').value):
+            self._stall_anchor = (now, p.x, p.y)
+            return False
+        return now - self._stall_anchor[0] >= self.get_parameter('stall_timeout_s').value
 
     def _ball_in_body(self, ball: PointStamped) -> tuple[float, float]:
         """
@@ -738,6 +775,7 @@ class RoverControllerNode(Node):
         linear_x  = max(-max_lin, min(max_lin, linear_x))
         angular_z = max(-max_ang, min(max_ang, angular_z))
 
+        self._commanded_fwd = linear_x
         msg = TwistStamped()
         msg.header.stamp = self.get_clock().now().to_msg()
         msg.header.frame_id = 'base_link'   # body-relative velocity
@@ -754,6 +792,7 @@ class RoverControllerNode(Node):
 
     def _set_state(self, new: State):
         old = self._state
+        self._stall_anchor = None
         if new is State.SCANNING:
             self._scan_start_time_s = None
             self._scan_angle_rad = 0.0

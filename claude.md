@@ -64,7 +64,7 @@ Run tests with `python3 -m pytest tests` (no ROS2 install required).
 - Deprojects pixel centroid to 3D using camera intrinsics
 - Publishes: `/ball_tracker/ball_detected` (Bool), `/ball_tracker/ball_position` (PointStamped in camera optical frame), `/ball_tracker/debug_image`
 
-**`rover_controller`** — 7-state machine
+**`rover_controller`** — 8-state machine
 - Subscribes: `/ball_tracker/ball_detected`, `/ball_tracker/ball_position`, `/mavros/state`, `/mavros/local_position/pose`
 - Publishes: `cmd_vel_topic` (default `/mavros/setpoint_velocity/cmd_vel`; TwistStamped, 10 Hz; the node sets MAVROS `mav_frame: BODY_NED` itself; frame_id is ignored), `/ball_tracker/controller_state`
 - Services: `/mavros/param/get_parameters` (geofence fetch), `/mavros/setpoint_velocity/set_parameters` (velocity frame), `/mavros/set_stream_rate` (telemetry rate)
@@ -79,13 +79,14 @@ Run tests with `python3 -m pytest tests` (no ROS2 install required).
 | `GEOFENCE_SEARCH` | Lawnmower waypoint path within geofence bounds. | Valid ball → APPROACHING; waypoints exhausted (or none) → NOT_FOUND |
 | `ARRIVED` | Stopped. | `_is_activated()` drops → IDLE |
 | `NOT_FOUND` | Stopped (latched). | `_is_activated()` drops → IDLE |
+| `STALLED` | Stopped (latched). Entered from APPROACHING or GEOFENCE_SEARCH after `stall_timeout_s` of forward command with less than `stall_distance_m` of movement. | `_is_activated()` drops → IDLE |
 | `ERROR` | Stopped (latched). | `_is_activated()` drops → IDLE |
 
 Any state: `_is_activated()` false → IDLE + stop immediately.
 
-A ball is "valid" (`_ball_valid()`) only if the detector flag is true AND the last `ball_position` arrived within `ball_lost_timeout_s`; stale positions are never driven on.
+A ball is "valid" (`_ball_valid()`) only if the detector flag is true AND the last `ball_position` arrived within `ball_position_timeout_s`. APPROACHING also holds still without a fresh local pose.
 
-**ERROR triggers** (checked every control tick while activated): MAVROS `connected` false; `/mavros/state` silent > `mav_state_timeout_s`; local pose missing/stale (> 3× `pose_timeout_s`) during GEOFENCE_SEARCH; rover outside a circle fence's radius during GEOFENCE_SEARCH; detector silent > `detector_timeout_s` while scanning, approaching or searching. A detector with no model loaded publishes nothing. On node shutdown a zero-velocity setpoint is published.
+**ERROR triggers** (checked every control tick while activated): MAVROS `connected` false; `/mavros/state` silent > `mav_state_timeout_s`; local pose missing/stale (> 3× `pose_timeout_s`) during APPROACHING or GEOFENCE_SEARCH; rover outside a circle fence's radius while scanning, approaching or searching; detector silent > `detector_timeout_s` while scanning, approaching or searching. A detector with no model loaded publishes nothing. On node shutdown a zero-velocity setpoint is published.
 
 ### Activation via MAVLink
 
@@ -152,6 +153,8 @@ ros2 launch rover_ball_tracker ball_tracker.launch.py
 | `approach_kp_yaw` | `0.80` | Bearing → yaw-rate proportional gain |
 | `arrived_distance_m` | `0.60` | Stop distance from ball |
 | `ball_lost_timeout_s` | `2.0` | Re-scan if ball invisible for this long |
+| `ball_position_timeout_s` | `0.5` | Oldest ball position driven on |
+| `stall_timeout_s` / `stall_distance_m` | `5.0` / `0.3` | Stall detection |
 | `geofence_*_m` | `±10.0` | Fallback bounds (overridden by FC fence) |
 | `hsv_lower/upper_1` | White | Primary ball colour range (`hsv` detector) |
 | `use_second_range` | `false` | Enable orange ball detection |

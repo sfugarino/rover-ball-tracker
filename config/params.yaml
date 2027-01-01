@@ -72,6 +72,11 @@ rover_controller:
     approach_kp_yaw:      0.80   # proportional gain: bearing error → yaw rate
     arrived_distance_m:   0.60   # declare success when horizontal distance < this
     ball_lost_timeout_s:  2.0    # re-enter scan if ball invisible for this many seconds
+    ball_position_timeout_s: 0.5 # never drive on an older position; raise for detectors under 2 FPS
+
+    # ── Stall detection ──────────────────────────────────────────────────
+    stall_timeout_s:      5.0    # driving forward this long ...
+    stall_distance_m:     0.3    # ... while moving less than this → STALLED
 
     # ── Geofence search ──────────────────────────────────────────────────
     # At startup the node reads FENCE_ENABLE / FENCE_TYPE / FENCE_RADIUS from

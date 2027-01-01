@@ -173,6 +173,7 @@ class TestApproach:
 
     def test_ball_on_right_turns_right(self, node, clock):
         node._set_state(node._state.__class__.APPROACHING)
+        set_yaw(node, clock, 0.0)
         give_ball(node, clock, x=1.0, z=3.0)
         node._handle_approaching()
         assert last_cmd(node).angular.z < 0.0      # FLU: right turn = negative
@@ -180,6 +181,7 @@ class TestApproach:
 
     def test_ball_on_left_turns_left(self, node, clock):
         node._set_state(node._state.__class__.APPROACHING)
+        set_yaw(node, clock, 0.0)
         give_ball(node, clock, x=-1.0, z=3.0)
         node._handle_approaching()
         assert last_cmd(node).angular.z > 0.0
@@ -205,15 +207,19 @@ class TestApproach:
 
     def test_stale_position_is_not_driven_on(self, node, clock):
         node._set_state(node._state.__class__.APPROACHING)
+        set_yaw(node, clock, 0.0)
         give_ball(node, clock, x=0.0, z=3.0)
-        clock.t += 1.0   # position now older than ball_lost_timeout_s? (2 s) no
+        clock.t += 0.4
         assert node._ball_valid()
-        clock.t += 5.0
+        clock.t += 0.2               # older than ball_position_timeout_s
         assert not node._ball_valid()
+        node._handle_approaching()
+        assert last_cmd(node).linear.x == 0.0
 
     def test_detected_without_position_does_not_stall(self, node, clock):
         S = node._state.__class__
         node._set_state(S.APPROACHING)
+        set_yaw(node, clock, 0.0)
         node._ball_detected = True          # flag true, but no position ever
         node._handle_approaching()
         assert last_cmd(node).linear.x == 0.0       # holds still
@@ -225,6 +231,7 @@ class TestApproach:
     def test_arrival(self, node, clock):
         S = node._state.__class__
         node._set_state(S.APPROACHING)
+        set_yaw(node, clock, 0.0)
         give_ball(node, clock, x=0.0, z=0.3)
         node._handle_approaching()
         assert node._state is S.ARRIVED
@@ -326,7 +333,8 @@ class TestCircleFence:
         p = PoseStamped()
         p.pose.position.x = 8.0
         node._pose_cb(p)
-        node._handle_geofence_search()
+        heartbeat(node)
+        node._control_loop()
         assert node._state is S.ERROR
 
 
@@ -530,3 +538,72 @@ class TestStreamRate:
         node._control_loop()
         assert len(sent) == 2
         assert (sent[0].stream_id, sent[0].message_rate, sent[0].on_off) == (0, 10, True)
+
+
+def drive(node, clock, seconds, speed=0.0, ball=None):
+    """Run the control loop at 10 Hz; the rover moves east at `speed`."""
+    from geometry_msgs.msg import PoseStamped
+    x = node._current_pose.pose.position.x if node._current_pose else 0.0
+    for _ in range(int(seconds * 10)):
+        clock.t += 0.1
+        x += speed * 0.1
+        p = PoseStamped()
+        p.pose.position.x = x
+        node._pose_cb(p)
+        node._mav_state_time_s = clock.t
+        heartbeat(node, ball is not None)
+        if ball is not None:
+            give_ball(node, clock, x=ball[0], z=ball[1])
+        node._control_loop()
+
+
+class TestFenceWhileMoving:
+
+    @pytest.mark.parametrize('name', ['SCANNING', 'APPROACHING', 'GEOFENCE_SEARCH'])
+    def test_outside_radius_is_error(self, node, clock, name):
+        S = node._state.__class__
+        activate(node, clock)
+        node._fence_radius_m = 5.0
+        node._geofence_waypoints = [(1.0, 1.0)]
+        node._set_state(S[name])
+        from geometry_msgs.msg import PoseStamped
+        p = PoseStamped()
+        p.pose.position.x = 6.0
+        node._pose_cb(p)
+        heartbeat(node)
+        node._control_loop()
+        assert node._state is S.ERROR
+        assert last_cmd(node).linear.x == 0.0
+
+
+class TestStall:
+
+    def approaching(self, node, clock):
+        activate(node, clock)
+        node._set_state(node._state.__class__.APPROACHING)
+
+    def test_not_moving_stalls_and_stays_stopped(self, node, clock):
+        self.approaching(node, clock)
+        drive(node, clock, 6.0, speed=0.0, ball=(0.0, 3.0))
+        assert node._state.name == 'STALLED'
+        drive(node, clock, 1.0, speed=0.0, ball=(0.0, 3.0))
+        assert node._state.name == 'STALLED'
+        assert last_cmd(node).linear.x == 0.0
+
+    def test_slow_progress_is_not_a_stall(self, node, clock):
+        self.approaching(node, clock)
+        drive(node, clock, 20.0, speed=0.1, ball=(0.0, 3.0))
+        assert node._state.name == 'APPROACHING'
+
+    def test_turning_on_the_spot_is_not_a_stall(self, node, clock):
+        activate(node, clock)
+        node._set_state(node._state.__class__.GEOFENCE_SEARCH)
+        node._geofence_waypoints = [(-5.0, 0.0)]     # directly behind
+        drive(node, clock, 10.0)
+        assert node._state.name == 'GEOFENCE_SEARCH'
+
+    def test_no_pose_holds_still(self, node, clock):
+        self.approaching(node, clock)
+        give_ball(node, clock, x=0.0, z=3.0)
+        node._handle_approaching()
+        assert last_cmd(node).linear.x == 0.0
