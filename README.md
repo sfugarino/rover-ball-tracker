@@ -1,4 +1,8 @@
 <p align="center">
+  <img src="assets/rover.png" alt="The skid-steer rover with its RealSense camera and GPS mast" width="600">
+</p>
+
+<p align="center">
   <img src="assets/logo.svg" alt="Rover Ball Tracker" width="420">
 </p>
 
