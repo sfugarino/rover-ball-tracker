@@ -85,6 +85,10 @@ python3 -m pytest tests/test_ball_detector.py -v
 | U2.22 | Detector silent > `detector_timeout_s` while moving | → ERROR |
 | U2.23 | `mav_frame` not yet accepted, rejected or unanswered | Stays IDLE; request retried |
 | U2.26 | Telemetry rate not yet requested or unanswered | Stays IDLE; request retried |
+| U2.27 | Outside the circle fence while scanning, approaching or searching | → ERROR |
+| U2.28 | Forward command for `stall_timeout_s` without movement | → STALLED and stays there |
+| U2.29 | Turning on the spot, or slow but steady progress | No stall |
+| U2.30 | Ball position older than `ball_position_timeout_s`, or no local pose, while APPROACHING | Zero velocity |
 | U2.24 | Mode changes to HOLD while in ERROR | → IDLE |
 | U2.25 | Node `main()` exits | Final zero-velocity setpoint published |
 
