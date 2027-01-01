@@ -18,7 +18,7 @@ flowchart LR
 
     subgraph sensors["Sensors and radio"]
         CAM["Intel RealSense depth camera"]
-        GPS["Here3 GPS / compass"]
+        GPS["Here3+ GPS / compass"]
         AIR["Herelink air unit<br/>2 antennas"]
         TEL["Backup telemetry radio<br/>1 antenna"]
     end
@@ -41,7 +41,7 @@ flowchart LR
 
     CAM -. USB .-> CC
     CC <-- "MAVLink (UART)" --> FC
-    GPS -. CAN .-> FC
+    GPS -- "CAN bus" --> FC
     GROUND <-. radio .-> AIR
     AIR <-. "MAVLink + RC" .-> FC
 
