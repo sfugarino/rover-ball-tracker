@@ -33,6 +33,8 @@ The rover performs a slow rotation scan to search for the ball. If detected, it 
 | Flight controller | ArduRover (any board supported by ArduPilot) |
 | RC transmitter | Any MAVLink-compatible RC system with a spare 2-position switch |
 
+See the [hardware diagram](docs/hardware.md) for how the parts connect.
+
 ## Software Requirements
 
 - Ubuntu 22.04 (ROS2 humble) or Ubuntu 24.04 (ROS2 Jazzy)
